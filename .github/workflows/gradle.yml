@@ -115,7 +115,7 @@ jobs:
       # full (it is shared and recalculated only every 6-12 h), that upload fails the whole PR,
       # although the code is fine. As in linux-desktop.yml, that must not stop a PR.
       continue-on-error: true
-      uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      uses: gradle/actions/dependency-submission@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       with:
         build-root-directory: android
         # the graph is submitted in this run; the copy kept as an artifact is only for debugging
