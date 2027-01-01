@@ -52,6 +52,18 @@ const browser =
       });
 const ctx = await browser.newContext({ locale: "bg-BG" });
 const page = await ctx.newPage();
+if (BROWSER === "firefox") {
+  // Inside a network namespace Firefox never finishes navigator.credentials.create, so the
+  // profile screen stays on "Създаване…" and the password fallback never appears. The lab has
+  // no authenticator for Firefox anyway: reject the passkey at once and use the password path.
+  await page.addInitScript(() => {
+    const reject = () => Promise.reject(new DOMException("NAT lab has no authenticator", "NotAllowedError"));
+    if (navigator.credentials) {
+      navigator.credentials.create = reject;
+      navigator.credentials.get = reject;
+    }
+  });
+}
 if (BROWSER !== "firefox") {
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("WebAuthn.enable");

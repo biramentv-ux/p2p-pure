@@ -101,23 +101,43 @@ export class PeerLink {
 
   /** Initiator side: creates the data channel and an offer with full ICE. */
   static async createOffer(rtc?: RTCConfiguration): Promise<{ link: PeerLink; sdp: string }> {
-    const link = new PeerLink(rtc);
-    link.attachChannel(link.pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true }));
-    const offer = await link.pc.createOffer();
-    await link.pc.setLocalDescription(offer);
-    const sdp = await link.gatheredSdp();
-    return { link, sdp };
+    return PeerLink.gatherWithRetry(rtc, async (link) => {
+      link.attachChannel(link.pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true }));
+      const offer = await link.pc.createOffer();
+      await link.pc.setLocalDescription(offer);
+    });
   }
 
   /** Responder side: consumes an offer SDP and produces an answer with full ICE. */
   static async createAnswer(offerSdp: string, rtc?: RTCConfiguration): Promise<{ link: PeerLink; sdp: string }> {
-    const link = new PeerLink(rtc);
-    link.pc.ondatachannel = (ev) => link.attachChannel(ev.channel);
-    await link.pc.setRemoteDescription({ type: "offer", sdp: stripNativeLines(offerSdp) });
-    const answer = await link.pc.createAnswer();
-    await link.pc.setLocalDescription(answer);
-    const sdp = await link.gatheredSdp();
-    return { link, sdp };
+    const remote = stripNativeLines(offerSdp);
+    return PeerLink.gatherWithRetry(rtc, async (link) => {
+      link.pc.ondatachannel = (ev) => link.attachChannel(ev.channel);
+      await link.pc.setRemoteDescription({ type: "offer", sdp: remote });
+      const answer = await link.pc.createAnswer();
+      await link.pc.setLocalDescription(answer);
+    });
+  }
+
+  /**
+   * Firefox sometimes leaves ICE gathering in "new" and never emits a candidate.
+   * One fresh peer connection recovers that stall. A finished gather with no
+   * candidate is a real network result and is not retried.
+   */
+  private static async gatherWithRetry(
+    rtc: RTCConfiguration | undefined,
+    prepare: (link: PeerLink) => Promise<void>,
+  ): Promise<{ link: PeerLink; sdp: string }> {
+    let last: { link: PeerLink; sdp: string } | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const link = new PeerLink(rtc);
+      await prepare(link);
+      const sdp = await link.gatheredSdp();
+      last = { link, sdp };
+      if (sdp.includes("a=candidate") || link.pc.iceGatheringState === "complete") return last;
+      link.close();
+    }
+    return last!;
   }
 
   /** Initiator side: applies the responder's answer SDP. */
@@ -351,24 +371,39 @@ export class PeerLink {
 
   /** Resolves once ICE gathering completes (or times out) and returns the full local SDP. */
   private async gatheredSdp(): Promise<string> {
-    if (this.pc.iceGatheringState !== "complete") {
-      await new Promise<void>((resolve) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const done = () => {
-          if (this.pc.iceGatheringState !== "complete") return;
-          this.pc.removeEventListener("icegatheringstatechange", done);
-          clearTimeout(timer);
-          resolve();
-        };
-        this.pc.addEventListener("icegatheringstatechange", done);
-        timer = setTimeout(() => {
-          this.pc.removeEventListener("icegatheringstatechange", done);
-          resolve(); // use whatever candidates we have
-        }, ICE_GATHER_TIMEOUT_MS);
-      });
+    const seen: string[] = [];
+    const onCandidate = (event: RTCPeerConnectionIceEvent) => {
+      const line = event.candidate?.candidate;
+      if (line) seen.push(line.startsWith("candidate:") ? line : `candidate:${line}`);
+    };
+    this.pc.addEventListener("icecandidate", onCandidate);
+    try {
+      if (this.pc.iceGatheringState !== "complete") {
+        await new Promise<void>((resolve) => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const done = () => {
+            if (this.pc.iceGatheringState !== "complete") return;
+            this.pc.removeEventListener("icegatheringstatechange", done);
+            clearTimeout(timer);
+            resolve();
+          };
+          this.pc.addEventListener("icegatheringstatechange", done);
+          timer = setTimeout(() => {
+            this.pc.removeEventListener("icegatheringstatechange", done);
+            resolve(); // use whatever candidates we have
+          }, ICE_GATHER_TIMEOUT_MS);
+        });
+      }
+    } finally {
+      this.pc.removeEventListener("icecandidate", onCandidate);
     }
     const local = this.pc.localDescription;
     if (!local) throw new PeerLinkError("No local description after ICE gathering.");
+    // Firefox can emit candidates before it writes them into localDescription.
+    if (!local.sdp.includes("a=candidate") && seen.length > 0) {
+      const extra = seen.map((line) => `a=${line}`).join("\r\n");
+      return `${local.sdp.replace(/\s*$/, "")}\r\n${extra}\r\n`;
+    }
     return local.sdp;
   }
 }
