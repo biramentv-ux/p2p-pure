@@ -50,7 +50,9 @@ export type TurnWarningCode =
   /** Host is loopback, private, link-local or a .local name: the other person cannot reach it. */
   | "PRIVATE_HOST"
   /** `turn:` (not `turns:`): the TURN control channel is not TLS-wrapped. Content is still E2EE. */
-  | "PLAIN_TURN";
+  | "PLAIN_TURN"
+  /** `turns:` on a port other than 443: networks that allow only HTTPS may block it. */
+  | "TURNS_NOT_443";
 
 export type TurnUrlResult =
   | { ok: true; url: string; secure: boolean; host: string; port: number; warnings: TurnWarningCode[] }
@@ -186,6 +188,7 @@ export function validateTurnUrl(input: string): TurnUrlResult {
   const warnings: TurnWarningCode[] = [];
   if (isPrivateHost(host)) warnings.push("PRIVATE_HOST");
   if (!secure) warnings.push("PLAIN_TURN");
+  else if (port !== 443) warnings.push("TURNS_NOT_443");
 
   const normalized = `${scheme}:${host.toLowerCase()}${portText ? `:${port}` : ""}${query ? `?transport=${query.slice(10).toLowerCase()}` : ""}`;
   return { ok: true, url: normalized, secure, host, port, warnings };
@@ -251,6 +254,18 @@ export function stunUrls(raw: unknown): string[] {
 }
 
 /**
+ * ICE URLs for one user-configured relay. A `turns:` URL that is not already on port 443
+ * also lists `turns:host:443?transport=tcp`, so a network that allows only HTTPS can still
+ * reach the same relay. The app ships no relay of its own.
+ */
+export function turnIceUrls(url: string): string[] {
+  const checked = validateTurnUrl(url);
+  if (!checked.ok || !checked.secure || checked.port === 443) return [checked.ok ? checked.url : url];
+  const host = checked.host.startsWith("[") ? checked.host : checked.host;
+  return [checked.url, `turns:${host}:443?transport=tcp`];
+}
+
+/**
  * RTCConfiguration for a new connection. With no (or disabled) TURN settings this is exactly
  * the STUN-only default. `relayOnly` is honoured only when a TURN server is actually
  * configured, and then STUN is left out too: no packet from this device reaches anything but
@@ -261,7 +276,7 @@ export function buildRtcConfiguration(turn: TurnSettings | null): RTCConfigurati
   const checked = validateTurnSettings(turn);
   if (!checked.ok) return { iceServers: STUN_SERVERS }; // never half-apply an invalid config
   const server: RTCIceServer = {
-    urls: [checked.settings.url],
+    urls: turnIceUrls(checked.settings.url),
     username: checked.settings.username,
     credential: checked.settings.credential,
   };

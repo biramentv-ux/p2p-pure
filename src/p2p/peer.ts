@@ -131,6 +131,27 @@ export class PeerLink {
   }
 
   /**
+   * Live-channel trickle: candidates that appear after the signed invitation was built
+   * (gathering timed out, or an ICE restart) are handed to `handler`. QR paths never call this.
+   */
+  watchLocalCandidates(handler: (candidate: RTCIceCandidate) => void): void {
+    this.pc.addEventListener("icecandidate", (event) => {
+      if (event.candidate) handler(event.candidate);
+    });
+  }
+
+  /** Adds one remote candidate that arrived on a live signaling channel. */
+  async addRemoteCandidate(candidate: RTCIceCandidateInit): Promise<void> {
+    if (this.closed || this.datagram) return;
+    try {
+      await this.pc.addIceCandidate(candidate);
+    } catch {
+      // A candidate that arrives before the remote description, or a duplicate of one
+      // already inside the signed SDP, is ignored. The signed invitation remains the authority.
+    }
+  }
+
+  /**
    * Gives the link the native transport as a second way to open (П4). With `parallel` it starts
    * now, next to WebRTC; otherwise waitForOpen() starts it after WebRTC failed.
    */

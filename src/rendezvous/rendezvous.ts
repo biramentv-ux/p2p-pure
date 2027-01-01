@@ -46,12 +46,14 @@ export interface RendezvousOptions {
   contacts: () => Promise<RvContact[]>;
   /** A contact is looking for us (not while we are calling them and win). */
   onOffer: (contact: RvContact, invitation: string) => void;
+  /** A signed trickle candidate from a contact. Old peers never send these. */
+  onIce?: (contact: RvContact, frameJson: string) => void;
   onStatus?: (openRelays: number) => void;
   now?: () => number;
 }
 
 interface Payload {
-  k: "offer" | "answer";
+  k: "offer" | "answer" | "ice";
   inv: string;
   f: string;
 }
@@ -66,7 +68,11 @@ interface Call {
 function validPayload(v: unknown): Payload | null {
   if (typeof v !== "object" || v === null) return null;
   const o = v as Record<string, unknown>;
-  if ((o.k !== "offer" && o.k !== "answer") || typeof o.inv !== "string" || typeof o.f !== "string") return null;
+  if ((o.k !== "offer" && o.k !== "answer" && o.k !== "ice") || typeof o.inv !== "string" || typeof o.f !== "string") return null;
+  if (o.k === "ice") {
+    if (o.inv.length === 0 || o.inv.length > 2_000) return null;
+    return { k: "ice", inv: o.inv, f: o.f };
+  }
   if (!/^p2p1:[A-Za-z0-9_-]+$/.test(o.inv) || o.inv.length > MAX_INVITE_CHARS) return null;
   return { k: o.k, inv: o.inv, f: o.f };
 }
@@ -123,6 +129,17 @@ export class Rendezvous {
     this.o.pool.subscribe(index.size ? { kinds: [RENDEZVOUS_KIND], "#t": [...index.keys()], since: Math.floor(now / 1000) - SINCE_S } : null);
     const next = (epochOf(now) + 1) * EPOCH_MS - now + 1000;
     this.epochTimer = setTimeout(() => this.resubscribe(), next);
+  }
+
+  /** Publishes one sealed trickle candidate. The relays see only ciphertext, as for an invitation. */
+  publishIce(contact: RvContact, frameJson: string): number {
+    if (!this.keys.has(contact.did)) {
+      this.keys.set(contact.did, {
+        contact,
+        key: pairKey(this.o.mySecretKey, this.o.myDid, contact.publicKey, contact.did),
+      });
+    }
+    return this.publish(contact.did, "ice", frameJson);
   }
 
   private publish(did: string, k: Payload["k"], inv: string): number {
@@ -209,6 +226,10 @@ export class Rendezvous {
     this.seen.add(mark);
     if (this.seen.size > MAX_SEEN) this.seen.delete(this.seen.values().next().value as string);
     const call = this.calls.get(did);
+    if (p.k === "ice") {
+      this.o.onIce?.(entry.contact, p.inv);
+      return;
+    }
     if (p.k === "answer") {
       call?.onAnswer(p.inv);
       return;
@@ -221,6 +242,11 @@ export class Rendezvous {
       return;
     }
     this.o.onOffer(entry.contact, p.inv);
+  }
+
+  /** Connect screen subscribes here while a live reconnect is in progress. */
+  setIceHandler(handler: ((contact: RvContact, frameJson: string) => void) | null): void {
+    this.o.onIce = handler ?? undefined;
   }
 
   stop(): void {

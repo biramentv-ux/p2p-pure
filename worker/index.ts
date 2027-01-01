@@ -3,11 +3,15 @@
 //    pending deliveries (token -> chat and message ids) until the button is pressed
 //    or the 10-minute TTL passes.
 //  - Short codes (/invite): holds one invitation under a 10-character code for
-//    10 minutes. The first GET returns it and deletes it. Invitations are not logged.
+//    10 minutes in a Durable Object. The first GET returns it and deletes it.
+//    Invitations are not logged.
 // The Worker never changes invitation contents beyond format validation; the
 // client verifies the signature.
 
+import { InviteSlot } from "./inviteSlot";
 import { MAX_RELAY_CHARS, ROOM_TTL_MS, RoomRelay, type RoomPeer } from "./room";
+
+export { InviteSlot };
 import {
   DELETE_CALLBACK_PREFIX,
   DELIVERY_TTL_MS,
@@ -41,6 +45,12 @@ export interface Env {
   INVITE_LIMITER?: RateLimiter;
   /** Demo WebSocket signaling: one SignalRoom Durable Object per room code. */
   SIGNAL_ROOM?: DurableObjectNamespace;
+  /**
+   * One-time short-code invitations. Each code is its own Durable Object, so the first
+   * fetch deletes the invitation even when two requests arrive together. Absent in older
+   * test setups, which then fall back to KV.
+   */
+  INVITE_SLOT?: DurableObjectNamespace;
 }
 
 /**
@@ -92,6 +102,18 @@ function json(body: unknown, status = 200): Response {
 async function storeInvitation(env: Env, invitation: string): Promise<string | null> {
   for (let attempt = 0; attempt < MAX_INVITE_ATTEMPTS; attempt++) {
     const code = newInviteCode();
+    if (env.INVITE_SLOT) {
+      const stub = env.INVITE_SLOT.get(env.INVITE_SLOT.idFromName(code));
+      const stored = await stub.fetch(
+        new Request("https://invite-slot/store", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ invitation }),
+        }),
+      );
+      if (stored.status === 201) return code;
+      continue;
+    }
     if ((await env.DELIVERIES.get(inviteKey(code))) !== null) continue;
     await env.DELIVERIES.put(inviteKey(code), invitation, { expirationTtl: INVITE_TTL_SEC });
     return code;
@@ -101,6 +123,15 @@ async function storeInvitation(env: Env, invitation: string): Promise<string | n
 
 /** Returns the invitation for a code and deletes it, so each code works once. */
 async function takeInvitation(env: Env, code: string): Promise<string | null> {
+  if (env.INVITE_SLOT) {
+    const stub = env.INVITE_SLOT.get(env.INVITE_SLOT.idFromName(code));
+    const taken = await stub.fetch(new Request("https://invite-slot/take", { method: "GET" }));
+    if (taken.ok) {
+      const body = (await taken.json().catch(() => null)) as { invitation?: unknown } | null;
+      if (body && typeof body.invitation === "string") return body.invitation;
+    }
+    // Codes written to KV before this deploy stay readable until their 10-minute TTL ends.
+  }
   const key = inviteKey(code);
   const invitation = await env.DELIVERIES.get(key);
   if (invitation === null) return null;

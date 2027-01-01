@@ -69,7 +69,9 @@ describe("validateTurnUrl", () => {
       expect(r.ok && r.warnings, host).toContain("PRIVATE_HOST");
     }
     const pub = validateTurnUrl("turns:relay.example.org");
-    expect(pub.ok && pub.warnings).toEqual([]);
+    expect(pub.ok && pub.warnings).toEqual(["TURNS_NOT_443"]);
+    const on443 = validateTurnUrl("turns:relay.example.org:443");
+    expect(on443.ok && on443.warnings).toEqual([]);
     expect(validateTurnUrl("turn:172.32.0.1")).toMatchObject({ ok: true, warnings: ["PLAIN_TURN"] });
     const plain = validateTurnUrl("turn:relay.example.org");
     expect(plain.ok && plain.warnings).toEqual(["PLAIN_TURN"]);
@@ -132,7 +134,11 @@ describe("buildRtcConfiguration", () => {
     const cfg = buildRtcConfiguration(good);
     expect(cfg.iceServers).toEqual([
       ...STUN_SERVERS,
-      { urls: ["turns:turn.example.org:5349"], username: "alice", credential: "s3cret-credential-value" },
+      {
+        urls: ["turns:turn.example.org:5349", "turns:turn.example.org:443?transport=tcp"],
+        username: "alice",
+        credential: "s3cret-credential-value",
+      },
     ]);
     expect(cfg.iceTransportPolicy).toBeUndefined();
   });

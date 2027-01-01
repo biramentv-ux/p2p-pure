@@ -141,7 +141,7 @@ export function TurnSettings({ identity }: Props) {
             autoComplete="off"
             autoCapitalize="off"
             spellCheck={false}
-            placeholder="turns:turn.example.org:5349"
+            placeholder="turns:turn.example.org:443"
             value={form.url}
             onChange={(e) => setForm({ ...form, url: e.target.value })}
           />
@@ -186,6 +186,11 @@ export function TurnSettings({ identity }: Props) {
         {warnings.includes("PLAIN_TURN") && (
           <p role="alert">
             {t("Внимание: turn: не е обвит в TLS, затова мрежата вижда, че ползваш релей. Предпочети turns:. Съдържанието остава криптирано.")}
+          </p>
+        )}
+        {warnings.includes("TURNS_NOT_443") && (
+          <p role="note">
+            {t("За мрежа, която пуска само HTTPS, ползвай turns:хост:443. Приложението само добавя този адрес, ако релеят ти го слуша.")}
           </p>
         )}
         {error && <p role="alert">{error}</p>}

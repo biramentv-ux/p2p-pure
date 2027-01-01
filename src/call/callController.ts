@@ -122,6 +122,16 @@ export class CallController {
   private readonly onConnection = () => this.handleConnectionState();
   private readonly onIce = () => this.handleIceState();
   private readonly onNetwork = () => this.restartIce("network");
+  private readonly onLocalCandidate = (event: RTCPeerConnectionIceEvent) => {
+    const candidate = event.candidate;
+    if (!candidate || this.disposed) return;
+    void this.deps.send({
+      t: "ice",
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid,
+      sdpMLineIndex: candidate.sdpMLineIndex,
+    });
+  };
 
   constructor(deps: CallDeps) {
     this.deps = deps;
@@ -132,6 +142,10 @@ export class CallController {
     // dead link), and overwriting it here would hide that.
     pc.addEventListener("connectionstatechange", this.onConnection);
     pc.addEventListener("iceconnectionstatechange", this.onIce);
+    // The chat session is already a live authenticated channel, so later candidates
+    // (including an ICE restart) can trickle. The SDP still carries the gathered set,
+    // so an older client that ignores "ice" signals keeps working.
+    pc.addEventListener("icecandidate", this.onLocalCandidate);
     for (const target of deps.network ?? []) {
       target.addEventListener("online", this.onNetwork);
       target.addEventListener("change", this.onNetwork);
@@ -488,6 +502,17 @@ export class CallController {
       case "sdp":
         await this.onSdp(signal.type, signal.sdp);
         return;
+      case "ice":
+        try {
+          await this.deps.pc.addIceCandidate({
+            candidate: signal.candidate,
+            sdpMid: signal.sdpMid,
+            sdpMLineIndex: signal.sdpMLineIndex,
+          });
+        } catch {
+          // Before the remote description, or a duplicate of a candidate already in the SDP.
+        }
+        return;
     }
   }
 
@@ -506,6 +531,7 @@ export class CallController {
     if (pc.ontrack === this.onTrack) pc.ontrack = null;
     pc.removeEventListener("connectionstatechange", this.onConnection);
     pc.removeEventListener("iceconnectionstatechange", this.onIce);
+    pc.removeEventListener("icecandidate", this.onLocalCandidate);
     for (const target of this.deps.network ?? []) {
       target.removeEventListener("online", this.onNetwork);
       target.removeEventListener("change", this.onNetwork);

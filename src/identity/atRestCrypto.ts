@@ -3,13 +3,17 @@
  * comes either from the WebAuthn PRF extension or a user password.
  * Uses the browser's native WebCrypto (SubtleCrypto) — no custom AES.
  */
+import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { IdentityError } from "./types";
 import { asBufferSource } from "./bufferUtils";
 
 const AES_KEY_INFO = new TextEncoder().encode("p2p-messenger/at-rest-aes-key/v1");
-const PBKDF2_ITERATIONS = 600_000; // OWASP 2023+ guidance for PBKDF2-SHA256
+const PBKDF2_ITERATIONS = 600_000; // OWASP guidance for PBKDF2-SHA256, kept for old records
+/** OWASP Password Storage minimum for Argon2id: 19 MiB, 2 iterations, parallelism 1. */
+export const ARGON2ID_PARAMS = { t: 2, m: 19_456, p: 1, dkLen: 32 } as const;
+export type PasswordKdf = "pbkdf2-sha256" | "argon2id";
 
 async function importAesKey(rawKey: Uint8Array): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", asBufferSource(rawKey), { name: "AES-GCM" }, false, [
@@ -23,11 +27,19 @@ export function aesKeyFromPrfSecret(prfSecret: Uint8Array, salt: Uint8Array): Ui
   return hkdf(sha256, prfSecret, salt, AES_KEY_INFO, 32);
 }
 
-/** Derives a 32-byte AES-GCM key from a user password via PBKDF2-SHA256. */
+/**
+ * Derives a 32-byte AES-GCM key from a user password.
+ * New records use Argon2id. `pbkdf2-sha256` remains only so an old record can be opened
+ * once and then rewrapped.
+ */
 export async function aesKeyFromPassword(
   password: string,
   salt: Uint8Array,
+  kdf: PasswordKdf = "argon2id",
 ): Promise<Uint8Array> {
+  if (kdf === "argon2id") {
+    return argon2idAsync(password, salt, ARGON2ID_PARAMS);
+  }
   const passwordKey = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(password),
@@ -46,6 +58,11 @@ export async function aesKeyFromPassword(
     256,
   );
   return new Uint8Array(bits);
+}
+
+/** Old records have no kdf field and were wrapped with PBKDF2. */
+export function passwordKdfOf(record: { kdf?: PasswordKdf }): PasswordKdf {
+  return record.kdf === "argon2id" ? "argon2id" : "pbkdf2-sha256";
 }
 
 export interface EncryptedBlob {
