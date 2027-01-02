@@ -157,6 +157,7 @@ export const EN_DICTIONARY: Record<string, string> = {
   "Съобщението не можа да се разшифрова.": "The message could not be decrypted.",
   "Получавам снимка": "Receiving photo",
   "Съобщението не беше изпратено.": "The message was not sent.",
+  "Съобщението ще се изпрати, щом пристигне първото съобщение.": "The message will be sent when the first message arrives.",
   "Устройството не поддържа локация.": "This device does not support location.",
   "Не успях да определя локацията навреме. Провери разрешението за локация.":
     "I could not get the location in time. Check the location permission.",
@@ -458,6 +459,7 @@ export const EN_DICTIONARY: Record<string, string> = {
   "Паролата се пази само криптирана на това устройство и е достъпна само докато е отключено. Само през релей означава и по-бавна връзка, и че релеят вижда всичките ти връзки.": "The password is stored only encrypted on this device and is readable only while it is unlocked. Relay only also means a slower connection, and that the relay sees all your connections.",
   "Внимание: адресът е от частна или локална мрежа. Другият човек вероятно няма да може да стигне до него.": "Warning: the address is on a private or local network. The other person probably cannot reach it.",
   "Внимание: turn: не е обвит в TLS, затова мрежата вижда, че ползваш релей. Предпочети turns:. Съдържанието остава криптирано.": "Warning: turn: is not wrapped in TLS, so the network can see you use a relay. Prefer turns:. The content stays encrypted.",
+  "За мрежа, която пуска само HTTPS, ползвай turns:хост:443. Приложението само добавя този адрес, ако релеят ти го слуша.": "For a network that allows only HTTPS, use turns:host:443. The app also adds that address itself when your relay is not already on port 443.",
   "Запази": "Save",
   "Изтрий релея": "Delete relay",
   "Връзката ще мине само през твоя TURN релей. Другият човек не вижда IP адреса ти. Релеят вижда метаданни (IP адреси, време, размер), но не и съдържанието.":

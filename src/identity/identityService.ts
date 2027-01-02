@@ -24,7 +24,7 @@ import { generateMnemonic12, mnemonicToSeed, isValidMnemonic } from "./mnemonic"
 import { deriveIdentityKeyPair } from "./keypair";
 import { publicKeyToDidKey } from "./didKey";
 import { createPasskey, getPasskey, credentialIdToBase64Url, base64UrlToCredentialId, isWebAuthnSupported } from "./webauthn";
-import { aesKeyFromPrfSecret, aesKeyFromPassword, encryptSeed, decryptSeed } from "./atRestCrypto";
+import { aesKeyFromPrfSecret, aesKeyFromPassword, encryptSeed, decryptSeed, passwordKdfOf } from "./atRestCrypto";
 import { saveIdentityRecord, loadIdentityRecord, clearIdentityRecord } from "./storage";
 import { windowsHelloAvailable } from "../platform/windowsHello";
 import {
@@ -161,6 +161,7 @@ export async function encryptAndPersistSeed(
     unlockMethod,
     credentialId,
     kdfSalt,
+    kdf: unlockMethod === "password" ? "argon2id" : undefined,
     createdAt: Date.now(),
   };
   await saveIdentityRecord(record);
@@ -194,12 +195,25 @@ export async function unlockIdentity(password?: string): Promise<UnlockedIdentit
     if (!password) {
       throw new IdentityError("Password required to unlock this identity.", "DECRYPTION_FAILED");
     }
-    aesKey = await aesKeyFromPassword(password, record.kdfSalt);
+    const kdf = passwordKdfOf(record);
+    aesKey = await aesKeyFromPassword(password, record.kdfSalt, kdf);
+    const seed = await decryptSeed({ ciphertext: record.encryptedSeed, nonce: record.nonce }, aesKey);
+    if (kdf !== "argon2id") await rewrapPasswordSeed(record, seed, password);
+    const keyPair = deriveIdentityKeyPair(seed);
+    return { did: record.did, keyPair };
   }
 
   const seed = await decryptSeed({ ciphertext: record.encryptedSeed, nonce: record.nonce }, aesKey);
   const keyPair = deriveIdentityKeyPair(seed);
   return { did: record.did, keyPair };
+}
+
+/** Rewraps a PBKDF2 password record with Argon2id after a successful unlock. */
+async function rewrapPasswordSeed(record: IdentityRecord, seed: Uint8Array, password: string): Promise<void> {
+  const kdfSalt = crypto.getRandomValues(new Uint8Array(16));
+  const aesKey = await aesKeyFromPassword(password, kdfSalt, "argon2id");
+  const { ciphertext, nonce } = await encryptSeed(seed, aesKey);
+  await saveIdentityRecord({ ...record, kdfSalt, kdf: "argon2id", encryptedSeed: ciphertext, nonce });
 }
 
 /** Which secret protects the local seed, so the UI knows whether to ask for a password. */

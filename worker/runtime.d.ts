@@ -22,9 +22,14 @@ interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
 
-/** Durable Object storage and identity, limited to what the signaling room uses. */
+/** Durable Object storage and identity, limited to what the signaling room and invite slot use. */
 interface DurableObjectState {
-  readonly storage: { setAlarm(scheduledTime: number): Promise<void> };
+  readonly storage: {
+    setAlarm(scheduledTime: number): Promise<void>;
+    get(key: string): Promise<unknown>;
+    put(key: string, value: string): Promise<void>;
+    delete(key: string): Promise<void>;
+  };
 }
 
 interface DurableObjectStub {

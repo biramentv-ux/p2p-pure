@@ -60,7 +60,7 @@ Scope: the Cloudflare Worker at `tg.dyrakarmy.online` (`worker/`). Messages, pho
 
 | Data | Where | How long | Notes |
 |---|---|---|---|
-| Short-code invitation (`/invite`) | Workers KV | 10 minutes, deleted on first fetch | Signed `p2p1:` text; contains network addresses (ICE candidates) but no keys or messages |
+| Short-code invitation (`/invite`) | Durable Object `InviteSlot`, one per code | 10 minutes, deleted on first fetch | Signed `p2p1:` text; contains network addresses (ICE candidates) but no keys or messages. The first fetch deletes it inside the object, so two fetches cannot both succeed. A code left in KV by the previous deploy is still read once, until its TTL ends. |
 | Telegram delivery record | Workers KV | until the recipient presses the delete button, or about 10 minutes (cron purge every minute; KV TTL as a backstop) | Recipient chat id, message id, due time. No text, no invitation |
 | Demo room frames | Durable Object memory only | relayed, not stored; room closes after 10 minutes | Nothing is written to Durable Object storage except the expiry alarm time. New clients send only PAKE messages and ciphertext (see "Демо стая с PAKE" below) |
 | Rate-limit key | Cloudflare Rate Limiting binding | 60-second window | HMAC-SHA-256 of the client IP, keyed with a Worker secret, first 8 bytes. The raw IP is not passed to the limiter and not stored by the Worker |

@@ -38,10 +38,10 @@
 
 | | Функция | Какво означава |
 |---|---|---|
-| 🪪 | **Профил без регистрация** | Passkey на устройството или парола → `did:key` (`z6Mk…`). Без имейл, телефон или SMS. |
+| 🪪 | **Профил без регистрация** | Passkey на устройството или парола → `did:key` (`z6Mk…`). Без имейл, телефон или SMS. Паролата заключва семето с Argon2id; стар запис с PBKDF2 се пренаписва при следващото отключване. |
 | 🔑 | **Възстановяване с 12 думи** | BIP39. Записваш ги веднъж и ги ползваш на ново устройство. |
-| 📷 | **Контакт с QR или кратък код** | Подписана покана. Краткият код е 10 знака, важи 10 минути и работи веднъж. |
-| 🛰️ | **Демо стая с PAKE** *(обновено)* | Превключвател „Локален (QR) / Демо (стая)“. Отдалеч единият отваря стая и казва код от 5 знака и 3 думи, например `K7M2Q · lemon-rocket-bridge`. Думите не стигат до сървъра: от тях двете устройства правят общ ключ (CPace), а поканата върви шифрована. |
+| 📷 | **Контакт с QR или кратък код** | Подписана покана. Краткият код е 10 знака, важи 10 минути и работи веднъж. Кодът се пази в Durable Object: първото взимане го изтрива, дори две заявки да дойдат заедно. |
+| 🛰️ | **Демо стая с PAKE** *(обновено)* | Превключвател „Локален (QR) / Демо (стая)“. Отдалеч единият отваря стая и казва код от 5 знака и 3 думи, например `K7M2Q · lemon-rocket-bridge`. Думите не стигат до сървъра: от тях двете устройства правят общ ключ (CPace), а поканата върви шифрована. Късни ICE кандидати се пращат подписани по същата стая. QR, звук и светлина остават без trickle. |
 | 🔊 | **QR + звук** *(ново)* | Единият показва QR, другият отговаря със звук (около 15 секунди), първият го слуша с микрофона. Без сървър ([docs/SOUND-PAIRING.md](docs/SOUND-PAIRING.md)). |
 | 💡 | **QR + светлина** *(ново)* | Единият показва QR, другият го сканира и отговаря с бавна анимация от цветни квадратчета на екрана (5–8 секунди), която първият чете с камерата. Най-много 3 смени в секунда, без червено, с предупреждение преди началото; при „намалено движение“ се показва QR. Без сървър ([docs/LIGHT-PAIRING.md](docs/LIGHT-PAIRING.md)). |
 | 🤝 | **Запознаване чрез общ приятел** *(ново)* | Общ контакт препраща подписаните покани по вече шифрованите връзки. Без сървър; новият контакт започва като непроверен ([docs/INTRODUCTIONS.md](docs/INTRODUCTIONS.md)). |
@@ -52,7 +52,7 @@
 | ⏱️ | **Изчезващи съобщения** *(ново)* | Таймер за всеки чат и група: 5 минути, 1 час, 1 ден или 1 седмица. Еднакъв е за всички в разговора; съобщенията и запазените файлове се трият от всички устройства ([docs/SECURITY-DEVICE.md](docs/SECURITY-DEVICE.md)). |
 | 🔒 | **Заключване и бутон за паника** *(ново)* | Заключване след 1–30 минути или когато приложението е във фона. „Изтрий всичко от това устройство“ работи и от заключения екран ([docs/SECURITY-DEVICE.md](docs/SECURITY-DEVICE.md)). |
 | 🖼️ | **Снимки, локация, изтриване** | Изтриване на чата и при двамата. Локацията се праща само при твое натискане. |
-| 📞 | **Аудио и видео разговори** *(обновено)* | По същата директна връзка, медията е DTLS-SRTP. Смяна на камерата, споделяне на екрана, показател за качеството и по-ниско видео при слаба мрежа; при смяна на мрежата връзката се премества (ICE restart). |
+| 📞 | **Аудио и видео разговори** *(обновено)* | По същата директна връзка, медията е DTLS-SRTP. Смяна на камерата, споделяне на екрана, показател за качеството и по-ниско видео при слаба мрежа; при смяна на мрежата връзката се премества (ICE restart). Късни ICE кандидати минават по вече шифрования чат. |
 | 🧭 | **Намиране отново през интернет** *(ново, по избор)* | Познат контакт се свързва без нов QR. Темата идва от общата ви тайна и се сменя на 15 минути; публични Nostr релета пренасят само шифрован текст. Изключено по подразбиране ([docs/PROTOCOL.md](docs/PROTOCOL.md) §9). |
 | 📜 | **Протокол и модел на заплахите** *(ново)* | [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), версия на протокола в handshake-а, поверително докладване на уязвимости и `security.txt`. |
 | 👥 | **Групи до 9 души** *(обновено)* | Админ, име и снимка на групата. Файлове, снимки, видео до 50 MB и GIF от GIPHY; прекъснат файл продължава при следващото свързване. Новият член не вижда старата история; махането става и когато махнатият е офлайн. Всичко се пази шифровано. |
@@ -63,7 +63,7 @@
 | 📇 | **До 99 контакта** *(ново)* | Изричен лимит; при пълен списък приложението казва какво да направиш. |
 | 📲 | **Местене на нов телефон** *(ново)* | Сканираш QR от старото устройство; профилът и контактите минават шифровано, без сървър, а старото се изтрива ([docs/MULTIDEVICE.md](docs/MULTIDEVICE.md)). |
 | 🎵 | **Плейър и поставяне** *(ново)* | Музиката и гласовите файлове се пускат в чата; картинка се поставя с `Ctrl+V`. |
-| 🛰️ | **Собствен TURN** *(ново, по избор)* | За мрежи, които блокират директната връзка. Нищо не е включено по подразбиране. |
+| 🛰️ | **Собствен TURN** *(обновено, по избор)* | За мрежи, които блокират директната връзка. Нищо не е включено по подразбиране. Ако релеят е `turns:` и не е на порт 443, приложението добавя и `turns:хост:443?transport=tcp`, за мрежи които пускат само HTTPS. |
 | 🤖 | **Android APK** *(ново)* | Подписан, с проверка на подписа и без данни в резервните копия ([docs/ANDROID-APK.md](docs/ANDROID-APK.md)). Има и чернова за F-Droid. |
 | 🧾 | **Подписан SBOM** *(ново)* | Всяко издание има SHA-256 суми и подписан (Sigstore) списък на зависимостите ([docs/SUPPLY-CHAIN.md](docs/SUPPLY-CHAIN.md)). |
 | 🌍 | **6 езика в приложението** *(обновено)* | Български, English, Русский, Deutsch, Español, Português (Brasil). Сайтът е и на Français и 简体中文. |
@@ -306,7 +306,7 @@ bash install.sh              # или: bash install.sh --appimage  (само з�
 ## ⚠️ Ограничения, които приемаме
 
 - **По подразбиране само публични STUN сървъри.** Приложението не включва TURN релей, затова строги NAT или корпоративни firewall-и може да блокират връзката. По избор можеш да въведеш **собствен** `turn:`/`turns:` сървър (раздел Идентичност, "собствен TURN релей"). Релеят вижда метаданни (IP адреси, време, размер), но не съдържанието, защото всичко е криптирано от край до край. Данните му се пазат само криптирани на устройството ([SECURITY.md](SECURITY.md)).
-- **Един сървър с тясна роля.** Worker-ът пази временни покани (до 10 минути, изтриват се при първо взимане) и препраща кадрите на демо стаите без да ги записва. Не пише логове, а IP адресът за ограничението на заявките се хешира. Cloudflare като платформа вижда IP адреси и адреси на заявките ([SECURITY.md](SECURITY.md)). Не вижда съобщения.
+- **Един сървър с тясна роля.** Worker-ът пази временни покани в Durable Object (до 10 минути, изтриват се при първо взимане) и препраща кадрите на демо стаите без да ги записва. Не пише логове, а IP адресът за ограничението на заявките се хешира. Cloudflare като платформа вижда IP адреси и адреси на заявките ([SECURITY.md](SECURITY.md)). Не вижда съобщения.
 - **Изтриването на чат** стига до другия само ако е онлайн.
 - **Групите:** поканата на чакащ кандидат не се запазва при презареждане; член, премахнат докато е офлайн, научава при следващото свързване.
 - **Кодът за сигурност (v3)** е 12 думи = 132 бита (преди: 6 думи, 66 бита). Вече проверените контакти остават проверени; новите сравнения ползват 12 думи.
@@ -405,10 +405,10 @@ docs/               ръководства: начини за свързване
 
 | | Feature | What it means |
 |---|---|---|
-| 🪪 | **Profile without sign-up** | A passkey on the device or a password → `did:key` (`z6Mk…`). No email, phone or SMS. |
+| 🪪 | **Profile without sign-up** | A passkey on the device or a password → `did:key` (`z6Mk…`). No email, phone or SMS. The password wraps the seed with Argon2id; an older PBKDF2 record is rewritten on the next unlock. |
 | 🔑 | **Recovery with 12 words** | BIP39. Write them down once and use them on a new device. |
-| 📷 | **Contact by QR or short code** | A signed invitation. The short code is 10 characters, valid for 10 minutes, single use. |
-| 🛰️ | **Demo room with PAKE** *(updated)* | A "Local (QR) / Demo (room)" switch. From afar, one person opens a room and tells a code of 5 characters and 3 words, e.g. `K7M2Q · lemon-rocket-bridge`. The words never reach the server: the two devices turn them into a shared key (CPace), and the invitation travels encrypted. |
+| 📷 | **Contact by QR or short code** | A signed invitation. The short code is 10 characters, valid for 10 minutes, single use. The code lives in a Durable Object: the first fetch deletes it, even if two requests arrive together. |
+| 🛰️ | **Demo room with PAKE** *(updated)* | A "Local (QR) / Demo (room)" switch. From afar, one person opens a room and tells a code of 5 characters and 3 words, e.g. `K7M2Q · lemon-rocket-bridge`. The words never reach the server: the two devices turn them into a shared key (CPace), and the invitation travels encrypted. Late ICE candidates are sent signed over the same room. QR, sound and light stay without trickle. |
 | 🔊 | **QR + sound** *(new)* | One side shows a QR, the other answers with sound (about 15 seconds), the first listens with the microphone. No server ([docs/SOUND-PAIRING.md](docs/SOUND-PAIRING.md)). |
 | 💡 | **QR + light** *(new)* | One side shows a QR, the other scans it and answers with a slow animation of coloured squares on its screen (5–8 seconds), which the first reads with its camera. At most 3 changes per second, no red, a warning before it starts; with "reduce motion" it shows a QR instead. No server ([docs/LIGHT-PAIRING.md](docs/LIGHT-PAIRING.md)). |
 | 🤝 | **Introduction by a mutual friend** *(new)* | A shared contact relays the signed invitations over the existing encrypted links. No server; the new contact starts as not verified ([docs/INTRODUCTIONS.md](docs/INTRODUCTIONS.md)). |
@@ -419,7 +419,7 @@ docs/               ръководства: начини за свързване
 | ⏱️ | **Disappearing messages** *(new)* | A timer for each chat and group: 5 minutes, 1 hour, 1 day or 1 week. It is the same for everyone in the conversation; messages and kept files are deleted from every device ([docs/SECURITY-DEVICE.md](docs/SECURITY-DEVICE.md)). |
 | 🔒 | **Lock and panic button** *(new)* | Locks after 1–30 minutes, or when the app is in the background. “Delete everything from this device” also works from the lock screen ([docs/SECURITY-DEVICE.md](docs/SECURITY-DEVICE.md)). |
 | 🖼️ | **Photos, location, deletion** | Delete a chat on both sides. Location is sent only when you tap to send it. |
-| 📞 | **Audio and video calls** *(updated)* | Over the same direct connection; media is DTLS-SRTP. Switch cameras, share the screen, a quality indicator and lower video on a weak network; when the network changes, the link moves along (ICE restart). |
+| 📞 | **Audio and video calls** *(updated)* | Over the same direct connection; media is DTLS-SRTP. Switch cameras, share the screen, a quality indicator and lower video on a weak network; when the network changes, the link moves along (ICE restart). Late ICE candidates travel on the already encrypted chat. |
 | 🧭 | **Find each other again over the internet** *(new, optional)* | A known contact connects without a new QR. The topic comes from your shared secret and changes every 15 minutes; public Nostr relays carry only ciphertext. Off by default ([docs/PROTOCOL.md](docs/PROTOCOL.md) §9). |
 | 📜 | **Protocol and threat model** *(new)* | [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), a protocol version in the handshake, private vulnerability reporting and `security.txt`. |
 | 👥 | **Groups of up to 9** *(updated)* | Admin, group name and photo. Files, photos, videos up to 50 MB and GIFs from GIPHY; an interrupted file continues on the next connection. A new member does not see the old history; removal works while the removed member is offline. Everything is stored encrypted. |
@@ -430,7 +430,7 @@ docs/               ръководства: начини за свързване
 | 📇 | **Up to 99 contacts** *(new)* | An explicit limit; when the list is full, the app says what to do. |
 | 📲 | **Move to a new phone** *(new)* | Scan a QR from the old device; the profile and contacts move over encrypted, with no server, and the old one is wiped ([docs/MULTIDEVICE.md](docs/MULTIDEVICE.md)). |
 | 🎵 | **Player and paste** *(new)* | Music and voice files play in the chat; paste a picture with `Ctrl+V`. |
-| 🛰️ | **Your own TURN** *(new, optional)* | For networks that block direct links. Nothing is enabled by default. |
+| 🛰️ | **Your own TURN** *(updated, optional)* | For networks that block direct links. Nothing is enabled by default. If the relay is `turns:` and not already on port 443, the app also adds `turns:host:443?transport=tcp`, for networks that allow only HTTPS. |
 | 🤖 | **Android APK** *(new)* | Signed, signature verified, no app data in backups ([docs/ANDROID-APK.md](docs/ANDROID-APK.md)). An F-Droid draft is included. |
 | 🧾 | **Signed SBOM** *(new)* | Every release has SHA-256 checksums and a signed (Sigstore) dependency list ([docs/SUPPLY-CHAIN.md](docs/SUPPLY-CHAIN.md)). |
 | 🌍 | **6 languages in the app** *(updated)* | Български, English, Русский, Deutsch, Español, Português (Brasil). The site also speaks Français and 简体中文. |

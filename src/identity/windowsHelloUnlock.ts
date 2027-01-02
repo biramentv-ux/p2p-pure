@@ -15,7 +15,7 @@
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { aesKeyFromPassword, decryptSeed, encryptSeed } from "./atRestCrypto";
+import { aesKeyFromPassword, decryptSeed, encryptSeed, passwordKdfOf } from "./atRestCrypto";
 import { deriveIdentityKeyPair } from "./keypair";
 import { loadIdentityRecord, saveIdentityRecord } from "./storage";
 import { IdentityError, type IdentityRecord, type UnlockedIdentity } from "./types";
@@ -88,7 +88,7 @@ export async function enableWindowsHello(password: string): Promise<void> {
   // Wrong password -> DECRYPTION_FAILED, nothing changes.
   const seed = await decryptSeed(
     { ciphertext: record.encryptedSeed, nonce: record.nonce },
-    await aesKeyFromPassword(password, record.kdfSalt),
+    await aesKeyFromPassword(password, record.kdfSalt, passwordKdfOf(record)),
   );
 
   const credentialName = windowsHelloCredentialName(record.did);

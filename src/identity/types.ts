@@ -68,6 +68,11 @@ export interface IdentityRecord {
   credentialId?: string;
   /** Salt used in the PRF evaluation / password KDF, for reproducibility. */
   kdfSalt: Uint8Array;
+  /**
+   * Password KDF. Missing on records written before Argon2id: those unlock with PBKDF2
+   * and are rewrapped with Argon2id on the next successful password unlock.
+   */
+  kdf?: "pbkdf2-sha256" | "argon2id";
   createdAt: number;
 }
 

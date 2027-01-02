@@ -9,7 +9,7 @@
 import { deriveIdentityKeyPair } from "./keypair";
 import { publicKeyToDidKey } from "./didKey";
 import { getPasskey, base64UrlToCredentialId } from "./webauthn";
-import { aesKeyFromPassword, aesKeyFromPrfSecret, decryptSeed } from "./atRestCrypto";
+import { aesKeyFromPassword, aesKeyFromPrfSecret, decryptSeed, passwordKdfOf } from "./atRestCrypto";
 import { loadIdentityRecord } from "./storage";
 import { encryptAndPersistSeed, type CreateIdentityOptions } from "./identityService";
 import { IdentityError, type UnlockedIdentity } from "./types";
@@ -30,7 +30,7 @@ export async function unlockSeed(password?: string): Promise<Uint8Array> {
     aesKey = aesKeyFromPrfSecret(assertion.prfSecret, record.kdfSalt);
   } else {
     if (!password) throw new IdentityError("Password required to unlock this identity.", "DECRYPTION_FAILED");
-    aesKey = await aesKeyFromPassword(password, record.kdfSalt);
+    aesKey = await aesKeyFromPassword(password, record.kdfSalt, passwordKdfOf(record));
   }
   return decryptSeed({ ciphertext: record.encryptedSeed, nonce: record.nonce }, aesKey);
 }

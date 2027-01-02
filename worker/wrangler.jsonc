@@ -31,12 +31,19 @@
     { "name": "INVITE_LIMITER", "namespace_id": "1001", "simple": { "limit": 30, "period": 60 } },
   ],
   // Demo WebSocket signaling: one SignalRoom Durable Object per room code (see worker/room.ts).
+  // Short codes: one InviteSlot per code, so the first fetch deletes the invitation atomically.
   "durable_objects": {
-    "bindings": [{ "name": "SIGNAL_ROOM", "class_name": "SignalRoom" }],
+    "bindings": [
+      { "name": "SIGNAL_ROOM", "class_name": "SignalRoom" },
+      { "name": "INVITE_SLOT", "class_name": "InviteSlot" },
+    ],
   },
   // new_sqlite_classes: the only Durable Object kind on the Workers free plan (error 10097 otherwise).
   // SignalRoom keeps its rooms in memory and uses alarms; both work on SQLite-backed objects.
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SignalRoom"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SignalRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["InviteSlot"] },
+  ],
   "kv_namespaces": [
     { "binding": "DELIVERIES", "id": "735f0036ab7a449f8935c147f5a0a28a" },
   ],

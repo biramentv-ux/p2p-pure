@@ -45,7 +45,7 @@
 | Relay логика | `worker/room.ts` | Две страни на стая, 16 KB на кадър, 10 минути живот |
 | Durable Object | `worker/index.ts` (`SignalRoom`) | Приема WebSocket и пренася кадрите |
 | Маршрути | `worker/index.ts` | `POST /ws/rooms` (дава 5 знака) и `GET /ws/rooms/:code` (upgrade, приема 5 или 10 знака) |
-| Миграция и binding | `worker/wrangler.jsonc` | `durable_objects` и `migrations` (`v1`, `SignalRoom`) |
+| Миграция и binding | `worker/wrangler.jsonc` | `durable_objects` и `migrations` (`v1` `SignalRoom`, `v2` `InviteSlot` за еднократните кратки кодове) |
 | CSP | `vite.config.ts` | `connect-src` позволява `wss://` към същия хост |
 
 ## Публикуване от GitHub (препоръчително, без твоя компютър)

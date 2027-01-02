@@ -16,6 +16,7 @@ import { randomBytes } from "@noble/hashes/utils.js";
 import { cpaceFinish, cpaceStart } from "../p2p/cpace";
 import { newPairingWords, pairingPassword, type PairingCode } from "../p2p/pairingCode";
 import { base64UrlToBytes, bytesToBase64Url } from "../p2p/encoding";
+import { isIceCandidateFrame, type IceCandidateFrame } from "../p2p/iceTrickle";
 import { isSignalingPayload, type ISignalingProvider, type PayloadHandler, type SignalingPayload } from "./types";
 import { WebSocketSignalingProvider } from "./websocketProvider";
 
@@ -143,6 +144,7 @@ export class PakeSignalingProvider implements ISignalingProvider {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private offerHandlers: PayloadHandler[] = [];
   private answerHandlers: PayloadHandler[] = [];
+  private iceHandlers: Array<(frame: IceCandidateFrame) => void> = [];
   private errorHandlers: Array<(e: PakeError) => void> = [];
   private ready: Promise<void> | null = null;
   private resolveReady: (() => void) | null = null;
@@ -210,6 +212,15 @@ export class PakeSignalingProvider implements ISignalingProvider {
     await this.sendBox(payload);
   }
 
+  /** Sends one signed ICE candidate inside the PAKE box. Old clients ignore an unknown frame. */
+  async sendIce(frame: IceCandidateFrame): Promise<void> {
+    await this.sendBox(frame);
+  }
+
+  onIceCandidate(callback: (frame: IceCandidateFrame) => void): void {
+    this.iceHandlers.push(callback);
+  }
+
   onOfferReceived(callback: PayloadHandler): void {
     this.offerHandlers.push(callback);
   }
@@ -228,6 +239,7 @@ export class PakeSignalingProvider implements ISignalingProvider {
     this.wipe();
     this.offerHandlers = [];
     this.answerHandlers = [];
+    this.iceHandlers = [];
     this.errorHandlers = [];
     if (this.phase === "pairing" || this.phase === "idle") {
       this.failQuietly(new PakeError("Връзката е прекъсната.", "closed"));
@@ -472,12 +484,16 @@ export class PakeSignalingProvider implements ISignalingProvider {
     } catch {
       throw new PakeError("Невалидно съдържание.", "protocol");
     }
+    if (isIceCandidateFrame(parsed)) {
+      for (const h of [...this.iceHandlers]) h(parsed);
+      return;
+    }
     if (!isSignalingPayload(parsed)) throw new PakeError("Невалидно съдържание.", "protocol");
     const handlers = parsed.type === "offer" ? this.offerHandlers : this.answerHandlers;
     for (const h of [...handlers]) h(parsed);
   }
 
-  private async sendBox(payload: SignalingPayload): Promise<void> {
+  private async sendBox(payload: SignalingPayload | IceCandidateFrame): Promise<void> {
     if (this.phase === "failed") throw this.lastError ?? new PakeError("Каналът е затворен.", "closed");
     if (this.phase !== "ready" || !this.keys) {
       throw new PakeError("Каналът още не е потвърден.", "protocol");

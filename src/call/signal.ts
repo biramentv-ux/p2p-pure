@@ -19,7 +19,8 @@ export type CallSignal =
   | { t: "accept" }
   | { t: "decline" }
   | { t: "end" }
-  | { t: "sdp"; type: "offer" | "answer"; sdp: string };
+  | { t: "sdp"; type: "offer" | "answer"; sdp: string }
+  | { t: "ice"; candidate: string; sdpMid: string | null; sdpMLineIndex: number | null };
 
 /**
  * The encrypted session takes at most 4000 characters per message. A video SDP with
@@ -117,6 +118,21 @@ export function decodeSignal(plaintext: string): CallSignal | null {
         o.sdp.startsWith("v=") &&
         o.sdp.length <= MAX_SDP_CHARS;
       return ok ? { t: "sdp", type: o.type as "offer" | "answer", sdp: o.sdp as string } : null;
+    }
+    case "ice": {
+      const ok =
+        typeof o.candidate === "string" &&
+        o.candidate.length > 0 &&
+        o.candidate.length <= 512 &&
+        (o.sdpMid === null || typeof o.sdpMid === "string") &&
+        (o.sdpMLineIndex === null || (typeof o.sdpMLineIndex === "number" && Number.isInteger(o.sdpMLineIndex)));
+      if (!ok) return null;
+      return {
+        t: "ice",
+        candidate: o.candidate as string,
+        sdpMid: o.sdpMid as string | null,
+        sdpMLineIndex: o.sdpMLineIndex as number | null,
+      };
     }
     default:
       return null;

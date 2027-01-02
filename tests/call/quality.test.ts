@@ -273,6 +273,7 @@ describe("call controller: a new offer while our answer gathers (review)", () =>
       } else {
         pc.signalingState = "have-local-offer";
         pc.localDescription = { type: "offer", sdp: "v=0 offer" };
+        p.iceGatheringState = "gathering";
       }
     };
     const before = sent.length;
@@ -286,6 +287,8 @@ describe("call controller: a new offer while our answer gathers (review)", () =>
     p.iceGatheringState = "complete";
     pc.dispatchEvent(new Event("icegatheringstatechange"));
     await answering;
+    p.iceGatheringState = "complete";
+    pc.dispatchEvent(new Event("icegatheringstatechange"));
     await vi.waitFor(() => expect(sent.slice(before).filter((x) => x.t === "sdp").length).toBe(2));
     const sdps = sent.slice(before).filter((x) => x.t === "sdp") as Array<{ type: string; sdp: string }>;
     expect(sdps.map((x) => [x.type, x.sdp])).toEqual([
@@ -347,5 +350,19 @@ describe("ICE restart waits for the new candidates (review)", () => {
     expect(late).toBe(true);
     vi.useRealTimers();
     expect(await waitForGathering({ iceGatheringState: "complete" })).toBeUndefined();
+
+    const restarted = Object.assign(new EventTarget(), { iceGatheringState: "complete" as RTCIceGatheringState });
+    let restartedDone = false;
+    const restartWait = waitForGathering(restarted).then(() => (restartedDone = true));
+    await Promise.resolve();
+    expect(restartedDone).toBe(false);
+    restarted.iceGatheringState = "gathering";
+    restarted.dispatchEvent(new Event("icegatheringstatechange"));
+    await Promise.resolve();
+    expect(restartedDone).toBe(false);
+    restarted.iceGatheringState = "complete";
+    restarted.dispatchEvent(new Event("icegatheringstatechange"));
+    await restartWait;
+    expect(restartedDone).toBe(true);
   });
 });

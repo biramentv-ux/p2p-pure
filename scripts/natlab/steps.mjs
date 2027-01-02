@@ -5,18 +5,36 @@
  */
 export function createSteps(page, { base, password = "natlab parola 2026" }) {
   const PASSWORD = password;
+  function invitationFromHex(hex) {
+    const trimmed = hex.replace(/\s+/g, "");
+    if (!trimmed.startsWith("p2p1h:")) return null;
+    const body = trimmed.slice("p2p1h:".length);
+    if (body.length === 0 || body.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(body)) return null;
+    return "p2p1:" + Buffer.from(body, "hex").toString("base64url");
+  }
+
   async function readQr() {
-    const end = Date.now() + 40_000;
+    const end = Date.now() + 90_000;
     for (;;) {
-      await page.locator("canvas[aria-label]").first().waitFor({ timeout: 40_000 });
-      const text = await page.evaluate(async () => {
-        const c = document.querySelector("canvas[aria-label]");
-        if (!c || c.width === 0) return null;
-        const img = c.getContext("2d").getImageData(0, 0, c.width, c.height);
-        // The lab build exposes the decoder (VITE_NATLAB=1) so the agent can read its own QR.
-        return window.__natlab?.decodeQr(img.data, img.width, img.height) ?? null;
-      });
-      if (text) return text;
+      // The lab build keeps the invitation after the QR screen closes.
+      const remembered = await page.evaluate(() => window.__natlabInvitation ?? null).catch(() => null);
+      if (remembered) return remembered;
+      // The hex fallback is on the same screen as the QR. Firefox can close that
+      // screen when the connection attempt ends, before the canvas decoder finishes.
+      const hex = await page.locator('textarea[aria-label="Покана като hex"]').inputValue({ timeout: 500 }).catch(() => "");
+      const fromHex = hex ? invitationFromHex(hex) : null;
+      if (fromHex) return fromHex;
+      const canvas = page.locator("canvas[aria-label]").first();
+      if (await canvas.count()) {
+        const text = await page.evaluate(async () => {
+          const c = document.querySelector("canvas[aria-label]");
+          if (!c || c.width === 0) return null;
+          const img = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+          // The lab build exposes the decoder (VITE_NATLAB=1) so the agent can read its own QR.
+          return window.__natlab?.decodeQr(img.data, img.width, img.height) ?? null;
+        });
+        if (text) return text;
+      }
       if (Date.now() > end) throw new Error("QR could not be decoded");
       await page.waitForTimeout(300);
     }
@@ -54,12 +72,18 @@ export function createSteps(page, { base, password = "natlab parola 2026" }) {
     },
     async offer() {
       await page.getByRole("button", { name: "Свържи се" }).click();
+      await page.evaluate(() => {
+        window.__natlabInvitation = null;
+      });
       await page.getByRole("button", { name: "Покажи моята покана" }).click();
       return { offer: await readQr() };
     },
     async answer({ offer }) {
       await page.getByRole("button", { name: "Свържи се" }).click();
       await page.getByRole("button", { name: "Сканирай чужда покана" }).click();
+      await page.evaluate(() => {
+        window.__natlabInvitation = null;
+      });
       await pasteCode(offer);
       return { answer: await readQr() };
     },

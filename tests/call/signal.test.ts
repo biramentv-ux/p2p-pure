@@ -14,6 +14,7 @@ describe("call signal encoding", () => {
       { t: "end" },
       { t: "sdp", type: "offer", sdp: SDP },
       { t: "sdp", type: "answer", sdp: SDP },
+      { t: "ice", candidate: "candidate:1 1 UDP 1 192.0.2.1 9 typ host", sdpMid: "0", sdpMLineIndex: 0 },
     ] as const;
     for (const s of signals) {
       const assembler = new SignalAssembler();

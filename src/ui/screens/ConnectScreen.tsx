@@ -36,6 +36,7 @@ import { parseScannedInvitation, toSignalingPayload } from "../../signaling/invi
 import type { Rendezvous } from "../../rendezvous/rendezvous";
 import { armNativeLink, dropNative, prepareNative, withNative, type NativePrep } from "../../native/nativePairing";
 import { armTorLink, prepareTor, TOR_ONLY_RTC, torMismatch, torOnlyEnabled, withOnion, type TorPrep } from "../../tor/torPairing";
+import { isIceCandidateFrame, signIceCandidate, verifyIceCandidate, type IceCandidateFrame } from "../../p2p/iceTrickle";
 
 export interface ConnectedResult {
   contact: Contact;
@@ -57,6 +58,12 @@ interface ConnectScreenProps {
 
 /** Responder waits longer: the initiator has to scan the answer first. */
 const RESPONDER_TIMEOUT_MS = 5 * 60_000;
+
+/** NAT lab only: the agent reads the invitation even if the QR screen closes. */
+function rememberLabInvitation(payload: string): void {
+  if (import.meta.env.VITE_NATLAB !== "1") return;
+  (window as unknown as { __natlabInvitation?: string }).__natlabInvitation = payload;
+}
 
 /** Side channels that carry the compact signed answer back (M7 sound, M14 light). */
 type CompactVia = "sound" | "light";
@@ -166,6 +173,9 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
   const pendingHexRef = useRef<string>("");
   // Demo signalling: an open PAKE room connection, and the mode the user picked (persisted).
   const wsRef = useRef<PakeSignalingProvider | null>(null);
+  /** Remote invitation whose key and nonce authenticate trickled candidates. */
+  const peerInviteRef = useRef<Invitation | null>(null);
+  const pendingIceRef = useRef<IceCandidateFrame[]>([]);
   // Bluetooth is offered only in the native apps; a stored "ble" choice falls back to local elsewhere.
   const bleSupported = isBleSupported();
   // Sound pairing needs a microphone and Web Audio; a stored "sound" choice falls back the same way.
@@ -193,8 +203,11 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     () => () => {
       wsRef.current?.disconnect();
       wsRef.current = null;
+      peerInviteRef.current = null;
+      pendingIceRef.current = [];
+      rendezvous?.setIceHandler(null);
     },
-    [],
+    [rendezvous],
   );
   // A full book (99) is said before a connection is started; a saved contact can still reconnect.
   const [full, setFull] = useState(false);
@@ -247,6 +260,9 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     bleAnswerRef.current = null;
     wsRef.current?.disconnect();
     wsRef.current = null;
+    peerInviteRef.current = null;
+    pendingIceRef.current = [];
+    rendezvous?.setIceHandler(null);
     linkRef.current?.close();
     linkRef.current = null;
     mySdpRef.current = null;
@@ -344,6 +360,46 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     return prepareTor();
   }
 
+  /** Applies one signed candidate if it matches the remote invitation. Queues it until the link exists. */
+  function acceptRemoteIce(frame: IceCandidateFrame) {
+    const peer = peerInviteRef.current;
+    const link = linkRef.current;
+    if (!peer) {
+      pendingIceRef.current.push(frame);
+      return;
+    }
+    if (!verifyIceCandidate(frame, peer.publicKey, peer.nonce)) return;
+    if (!link) {
+      pendingIceRef.current.push(frame);
+      return;
+    }
+    void link.addRemoteCandidate({
+      candidate: frame.candidate,
+      sdpMid: frame.sdpMid,
+      sdpMLineIndex: frame.sdpMLineIndex,
+    });
+  }
+
+  function drainPendingIce() {
+    const queued = pendingIceRef.current;
+    pendingIceRef.current = [];
+    for (const frame of queued) acceptRemoteIce(frame);
+  }
+
+  /** Live channels only: sign each later local candidate and send it on the open channel. */
+  function armTrickle(link: PeerLink, localNonce: Uint8Array) {
+    link.watchLocalCandidates((candidate) => {
+      const frame = signIceCandidate(identity.keyPair, localNonce, {
+        candidate: candidate.candidate,
+        sdpMid: candidate.sdpMid,
+        sdpMLineIndex: candidate.sdpMLineIndex,
+      });
+      const demo = wsRef.current;
+      if (demo) void demo.sendIce(frame).catch(() => undefined);
+      else if (rendezvous && expected) rendezvous.publishIce({ did: expected.did, publicKey: expected.publicKey, name: expected.name }, JSON.stringify(frame));
+    });
+  }
+
   /* ---------- Initiator: show offer, then scan answer ---------- */
 
   async function startAsInitiator() {
@@ -363,8 +419,10 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
+      rememberLabInvitation(payload);
       pendingHexRef.current = await encodeInvitationHex(offer);
       if (mode === "demo") {
+        armTrickle(link, offer.nonce);
         await startDemoOffer(offer, payload);
         return;
       }
@@ -400,6 +458,16 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
+      rememberLabInvitation(payload);
+      armTrickle(link, offer.nonce);
+      rendezvous?.setIceHandler((_contact, frameJson) => {
+        try {
+          const parsed: unknown = JSON.parse(frameJson);
+          if (isIceCandidateFrame(parsed)) acceptRemoteIce(parsed);
+        } catch {
+          /* a bad frame is ignored */
+        }
+      });
       setView({ k: "busy", label: t("Търся {name} през интернет… Приложението трябва да е отворено и при него.", { name: expected.name }), cancellable: true });
       rvStopRef.current = rv.call(
         { did: expected.did, publicKey: expected.publicKey, name: expected.name },
@@ -499,6 +567,8 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       // Captured before decoding, as before: the answer is checked against this offer.
       const active = activeOffer();
       const { invitation: answer } = await parseScannedInvitation(text);
+      peerInviteRef.current = answer;
+      drainPendingIce();
       await connectWithAnswer(answer, active);
     } catch (err) {
       fail(err);
@@ -584,6 +654,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     pake.onAnswerReceived((p) => {
       if (p.invitation) void onAnswerScanned(p.invitation);
     });
+    pake.onIceCandidate((frame) => acceptRemoteIce(frame));
     pake.onError((e) => {
       if (wsRef.current === pake) fail(e);
     });
@@ -615,6 +686,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       pake.onOfferReceived((p) => {
         if (p.invitation) void onOfferScanned(p.invitation);
       });
+      pake.onIceCandidate((frame) => acceptRemoteIce(frame));
       pake.onError((e) => {
         if (wsRef.current === pake) fail(e);
       });
@@ -637,6 +709,17 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     try {
       const { invitation: offer } = await parseScannedInvitation(text);
       assertKind(offer, "offer");
+      peerInviteRef.current = offer;
+      if (rvAnswerRef.current && rendezvous && expected) {
+        rendezvous.setIceHandler((_contact, frameJson) => {
+          try {
+            const parsed: unknown = JSON.parse(frameJson);
+            if (isIceCandidateFrame(parsed)) acceptRemoteIce(parsed);
+          } catch {
+            /* a bad frame is ignored */
+          }
+        });
+      }
       // Through the rendezvous only the expected contact may be answered.
       if (rvAnswerRef.current && (!expected || !bytesEqual(offer.publicKey, expected.publicKey))) {
         throw new Error("Другият човек не е същият контакт. Връзката е прекратена.");
@@ -651,6 +734,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       const { link, sdp } = await PeerLink.createAnswer(offer.sdp, tor ? TOR_ONLY_RTC : undefined);
       mySdpRef.current = sdp;
       linkRef.current = link;
+      drainPendingIce();
       const eph = createEphemeralKeyPair();
       ephemeralRef.current = eph;
       // П6: onion-only, both sides: the link opens over the two onion services.
@@ -674,6 +758,8 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
         answersNonce: offer.nonce,
       });
       const payload = await encodeInvitation(answer);
+      rememberLabInvitation(payload);
+      if (wsRef.current || (rvAnswerRef.current && rendezvous)) armTrickle(link, answer.nonce);
       // Start waiting before the answer leaves, so the handshake can't be missed.
       const handshake = completeHandshake(link, identity.did, offer.publicKey, RESPONDER_TIMEOUT_MS);
       const demo = wsRef.current;

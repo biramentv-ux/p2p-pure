@@ -66,6 +66,11 @@ export function ChatScreen({ contact, link, session, historyKey, onClose, me }: 
   }, [messages]);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  /** Texts accepted before the responder can send. Shown until the ratchet can seal them. */
+  const [pendingOut, setPendingOut] = useState<string[]>([]);
+  const pendingOutRef = useRef<string[]>([]);
+  /** Texts taken by a flush and not yet sealed. Still shown, so the send does not vanish. */
+  const flushingOutRef = useRef<string[]>([]);
   // П7: key continuity (src/trust, docs/KEY-CONTINUITY.md).
   const sendVouch = useCallback(async (m: VouchMessage) => link.send(await session.seal(encodeControl(m))), [link, session]);
   const kc = useKeyContinuity(contact, me, sendVouch);
@@ -106,6 +111,50 @@ export function ChatScreen({ contact, link, session, historyKey, onClose, me }: 
     const kept = withTimer(msg);
     await appendMessage(historyKey, contact.did, kept);
     setMessages((prev) => [...prev, kept]);
+  }
+
+  function setPending(next: string[]) {
+    pendingOutRef.current = next;
+    setPendingOut([...flushingOutRef.current, ...next]);
+  }
+
+  /** Seals and sends one text. The caller runs this on the chat queue. */
+  async function deliverText(text: string): Promise<void> {
+    const wire = await session.seal(text);
+    link.send(wire);
+    const msg: ChatMessage = withTimer({ text, direction: "out", timestamp: Date.now() });
+    await appendMessage(historyKey, contact.did, msg);
+    setMessages((prev) => [...prev, msg]);
+  }
+
+  /**
+   * The responder cannot seal until the initiator's first message arrives. Keep those
+   * texts and send them, in order, as soon as the session can. Do not wait inside the
+   * chat queue: the incoming message that unblocks sending uses the same queue.
+   */
+  function flushPendingOut() {
+    if (!session.canSend() || pendingOutRef.current.length === 0) return;
+    const batch = pendingOutRef.current;
+    // Take them off the queue so a second flush does not send them twice. They stay on
+    // screen until each one is sealed, then move into the history.
+    pendingOutRef.current = [];
+    flushingOutRef.current = batch;
+    setNotice((current) => (current === tRef.current("Съобщението ще се изпрати, щом пристигне първото съобщение.") ? null : current));
+    void enqueue(async () => {
+      for (let i = 0; i < batch.length; i++) {
+        try {
+          await deliverText(batch[i]);
+          flushingOutRef.current = batch.slice(i + 1);
+          setPendingOut([...flushingOutRef.current, ...pendingOutRef.current]);
+        } catch (err) {
+          flushingOutRef.current = [];
+          setPending([...batch.slice(i), ...pendingOutRef.current]);
+          setNotice(tRef.current(err instanceof Error ? err.message : "Съобщението не беше изпратено."));
+          return;
+        }
+      }
+      flushingOutRef.current = [];
+    });
   }
 
   // Calls (Н6): the controller on this link (ui/useChatCall.ts).
@@ -268,6 +317,9 @@ export function ChatScreen({ contact, link, session, historyKey, onClose, me }: 
         } catch (err) {
           if (alive) setNotice(tRef.current(err instanceof Error ? err.message : "Съобщението не можа да се разшифрова."));
         }
+        // A text sent before this message arrived is waiting. Schedule it after this
+        // receive finishes, so the send does not sit on the queue this receive is using.
+        if (alive) flushPendingOut();
       });
     });
 
@@ -306,14 +358,17 @@ export function ChatScreen({ contact, link, session, historyKey, onClose, me }: 
     const text = sanitizeText(draft).trim();
     if (!text) return;
     setDraft("");
+    if (!session.canSend() || pendingOutRef.current.length > 0) {
+      setPending([...pendingOutRef.current, text]);
+      setNotice(t("Съобщението ще се изпрати, щом пристигне първото съобщение."));
+      flushPendingOut();
+      return;
+    }
     void enqueue(async () => {
       try {
-        const wire = await session.seal(text);
-        link.send(wire);
-        const msg: ChatMessage = withTimer({ text, direction: "out", timestamp: Date.now() });
-        await appendMessage(historyKey, contact.did, msg);
-        setMessages((prev) => [...prev, msg]);
+        await deliverText(text);
       } catch (err) {
+        setDraft((current) => current || text);
         setNotice(t(err instanceof Error ? err.message : "Съобщението не беше изпратено."));
       }
     });
@@ -641,7 +696,12 @@ export function ChatScreen({ contact, link, session, historyKey, onClose, me }: 
             <time>{new Date(m.timestamp).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</time>
           </li>
         ))}
-        {messages.length === 0 && <li className="empty">{t("Няма съобщения още. Кажи здравей.")}</li>}
+        {pendingOut.map((text, i) => (
+          <li key={`pending-${i}`} className="msg out pending">
+            <span className="msg-text">{text}</span>
+          </li>
+        ))}
+        {messages.length === 0 && pendingOut.length === 0 && <li className="empty">{t("Няма съобщения още. Кажи здравей.")}</li>}
       </ol>
 
       {transfer && (

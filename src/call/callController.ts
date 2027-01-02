@@ -122,6 +122,16 @@ export class CallController {
   private readonly onConnection = () => this.handleConnectionState();
   private readonly onIce = () => this.handleIceState();
   private readonly onNetwork = () => this.restartIce("network");
+  private readonly onLocalCandidate = (event: RTCPeerConnectionIceEvent) => {
+    const candidate = event.candidate;
+    if (!candidate || this.disposed) return;
+    void this.deps.send({
+      t: "ice",
+      candidate: candidate.candidate,
+      sdpMid: candidate.sdpMid,
+      sdpMLineIndex: candidate.sdpMLineIndex,
+    });
+  };
 
   constructor(deps: CallDeps) {
     this.deps = deps;
@@ -132,6 +142,10 @@ export class CallController {
     // dead link), and overwriting it here would hide that.
     pc.addEventListener("connectionstatechange", this.onConnection);
     pc.addEventListener("iceconnectionstatechange", this.onIce);
+    // The chat session is already a live authenticated channel, so later candidates
+    // (including an ICE restart) can trickle. The SDP still carries the gathered set,
+    // so an older client that ignores "ice" signals keeps working.
+    pc.addEventListener("icecandidate", this.onLocalCandidate);
     for (const target of deps.network ?? []) {
       target.addEventListener("online", this.onNetwork);
       target.addEventListener("change", this.onNetwork);
@@ -488,6 +502,17 @@ export class CallController {
       case "sdp":
         await this.onSdp(signal.type, signal.sdp);
         return;
+      case "ice":
+        try {
+          await this.deps.pc.addIceCandidate({
+            candidate: signal.candidate,
+            sdpMid: signal.sdpMid,
+            sdpMLineIndex: signal.sdpMLineIndex,
+          });
+        } catch {
+          // Before the remote description, or a duplicate of a candidate already in the SDP.
+        }
+        return;
     }
   }
 
@@ -506,6 +531,7 @@ export class CallController {
     if (pc.ontrack === this.onTrack) pc.ontrack = null;
     pc.removeEventListener("connectionstatechange", this.onConnection);
     pc.removeEventListener("iceconnectionstatechange", this.onIce);
+    pc.removeEventListener("icecandidate", this.onLocalCandidate);
     for (const target of this.deps.network ?? []) {
       target.removeEventListener("online", this.onNetwork);
       target.removeEventListener("change", this.onNetwork);
@@ -658,10 +684,19 @@ export const GATHER_WAIT_MS = 3000;
 /**
  * Resolves when ICE gathering is complete, or after GATHER_WAIT_MS. A renegotiation that
  * does not restart ICE has nothing new to gather and returns at once.
+ *
+ * After restartIce(), setLocalDescription can still report "complete" until the new
+ * gathering starts. Returning immediately then sends an offer with no candidates, and
+ * Firefox drops the connection when that restart meets Chromium.
  */
-export function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>, ms = GATHER_WAIT_MS): Promise<void> {
-  if (!pc.iceGatheringState || pc.iceGatheringState === "complete" || !pc.addEventListener) return Promise.resolve();
-  return new Promise((resolve) => {
+export async function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>, ms = GATHER_WAIT_MS): Promise<void> {
+  if (!pc.iceGatheringState || !pc.addEventListener) return;
+  if (pc.iceGatheringState === "complete") {
+    const started = await gatheringStarted(pc, Math.min(ms, 1000));
+    if (!started) return;
+  }
+  if (pc.iceGatheringState === "complete") return;
+  await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
       pc.removeEventListener?.("icegatheringstatechange", check);
@@ -671,6 +706,26 @@ export function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"
       if (pc.iceGatheringState === "complete") done();
     };
     const timer = setTimeout(done, ms);
+    pc.addEventListener!("icegatheringstatechange", check);
+  });
+}
+
+/** True if gathering leaves "complete" before the wait ends. */
+function gatheringStarted(
+  pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>,
+  ms: number,
+): Promise<boolean> {
+  if (pc.iceGatheringState !== "complete") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (started: boolean) => {
+      clearTimeout(timer);
+      pc.removeEventListener?.("icegatheringstatechange", check);
+      resolve(started);
+    };
+    const check = () => {
+      if (pc.iceGatheringState !== "complete") finish(true);
+    };
+    const timer = setTimeout(() => finish(pc.iceGatheringState !== "complete"), ms);
     pc.addEventListener!("icegatheringstatechange", check);
   });
 }
