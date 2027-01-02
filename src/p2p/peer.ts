@@ -134,7 +134,10 @@ export class PeerLink {
       await prepare(link);
       const sdp = await link.gatheredSdp();
       last = { link, sdp };
-      if (sdp.includes("a=candidate") || link.pc.iceGatheringState === "complete") return last;
+      // A host or TCP candidate is not enough for the QR path: the other side is
+      // behind NAT and needs the UDP address. Firefox sometimes finishes gathering
+      // with no candidate at all, so one fresh peer connection is tried.
+      if (/a=candidate:\S+ \d+ udp /i.test(sdp)) return last;
       link.close();
     }
     return last!;
@@ -399,11 +402,11 @@ export class PeerLink {
     }
     const local = this.pc.localDescription;
     if (!local) throw new PeerLinkError("No local description after ICE gathering.");
-    // Firefox can emit candidates before it writes them into localDescription.
-    if (!local.sdp.includes("a=candidate") && seen.length > 0) {
-      const extra = seen.map((line) => `a=${line}`).join("\r\n");
-      return `${local.sdp.replace(/\s*$/, "")}\r\n${extra}\r\n`;
-    }
-    return local.sdp;
+    // Firefox can emit a candidate, including the STUN address, before it writes
+    // that line into localDescription. Keep every candidate the gather already saw.
+    const missing = seen.filter((line) => !local.sdp.includes(line));
+    if (missing.length === 0) return local.sdp;
+    const extra = missing.map((line) => `a=${line}`).join("\r\n");
+    return `${local.sdp.replace(/\s*$/, "")}\r\n${extra}\r\n`;
   }
 }

@@ -59,6 +59,12 @@ interface ConnectScreenProps {
 /** Responder waits longer: the initiator has to scan the answer first. */
 const RESPONDER_TIMEOUT_MS = 5 * 60_000;
 
+/** NAT lab only: the agent reads the invitation even if the QR screen closes. */
+function rememberLabInvitation(payload: string): void {
+  if (import.meta.env.VITE_NATLAB !== "1") return;
+  (window as unknown as { __natlabInvitation?: string }).__natlabInvitation = payload;
+}
+
 /** Side channels that carry the compact signed answer back (M7 sound, M14 light). */
 type CompactVia = "sound" | "light";
 
@@ -413,6 +419,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
+      rememberLabInvitation(payload);
       pendingHexRef.current = await encodeInvitationHex(offer);
       if (mode === "demo") {
         armTrickle(link, offer.nonce);
@@ -451,6 +458,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
+      rememberLabInvitation(payload);
       armTrickle(link, offer.nonce);
       rendezvous?.setIceHandler((_contact, frameJson) => {
         try {
@@ -750,6 +758,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
         answersNonce: offer.nonce,
       });
       const payload = await encodeInvitation(answer);
+      rememberLabInvitation(payload);
       if (wsRef.current || (rvAnswerRef.current && rendezvous)) armTrickle(link, answer.nonce);
       // Start waiting before the answer leaves, so the handshake can't be missed.
       const handshake = completeHandshake(link, identity.did, offer.publicKey, RESPONDER_TIMEOUT_MS);
