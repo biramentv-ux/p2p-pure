@@ -101,7 +101,7 @@ export class AutoFakeLink implements AutoLink {
   }
 
   async acceptAnswer(sdp: string): Promise<void> {
-    const answer = factoryAnswers.get(sdp);
+    const answer = factoryAnswers.get(sdp) ?? factoryAnswers.get(sdp.replace(/\r?\n$/, "")) ?? factoryAnswers.get(`${sdp}\n`);
     if (!answer) throw new Error("unknown answer");
     this.peer = answer;
     answer.peer = this;
@@ -134,7 +134,11 @@ export const fakeFactory: LinkFactory = {
     return { link, sdp };
   },
   async createAnswer(offerSdp: string) {
-    if (!factoryOffers.has(offerSdp)) throw new Error("unknown offer");
+    // A hybrid offer carries an extra signed line. The linker strips it before WebRTC, and a
+    // fake SDP may then differ from the stored key only by the newline that line needed.
+    const key = factoryOffers.has(offerSdp) ? offerSdp : offerSdp.replace(/\r?\n$/, "");
+    if (!factoryOffers.has(key)) throw new Error("unknown offer");
+    offerSdp = key;
     const link = new AutoFakeLink();
     const sdp = offerSdp.replace("fake-offer", "fake-answer");
     factoryAnswers.set(sdp, link);

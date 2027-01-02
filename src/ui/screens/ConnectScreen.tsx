@@ -16,6 +16,7 @@ import { PeerLink, PeerLinkError, CONNECT_TIMEOUT_MS } from "../../p2p/peer";
 import { describeFailure, describeReachability, diagnoseFailure, summarizeCandidates } from "../../p2p/network";
 import { completeHandshake } from "../../p2p/session";
 import { createEphemeralKeyPair, SecureSession, type EphemeralKeyPair } from "../../p2p/secureSession";
+import { createKemKeyPair, kemSecretForAnswer, kemSecretForOffer, withKemOffer } from "../../p2p/pqHandshake";
 import { formatSafetyCode, safetyWords } from "../../p2p/safety";
 import { identityX25519Public } from "../../identity/x25519";
 import { useI18n } from "../../i18n";
@@ -159,6 +160,8 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
   const linkRef = useRef<PeerLink | null>(null);
   const offerRef = useRef<Invitation | null>(null);
   const ephemeralRef = useRef<EphemeralKeyPair | null>(null);
+  /** ML-KEM secret for the offer we just signed. Null on a classical fallback. */
+  const kemSecretRef = useRef<Uint8Array | null>(null);
   /** Our own SDP, kept so a failed connection can explain this network's reachability. */
   const mySdpRef = useRef<string | null>(null);
   /** The other side's SDP (from its invitation or answer), for the failure diagnosis. */
@@ -268,6 +271,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     mySdpRef.current = null;
     offerRef.current = null;
     ephemeralRef.current = null;
+    kemSecretRef.current = null;
     peerSdpRef.current = null;
     dropNative(nativeRef.current);
     nativeRef.current = null;
@@ -416,7 +420,9 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       nativeRef.current = tor || compactVia(mode) ? null : await prepareNative();
       const eph = createEphemeralKeyPair();
       ephemeralRef.current = eph;
-      const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
+      const kem = createKemKeyPair();
+      kemSecretRef.current = kem.secretKey;
+      const offer = createInvitation("offer", withKemOffer(withOnion(withNative(sdp, nativeRef.current), tor), kem.publicKey), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
       rememberLabInvitation(payload);
@@ -455,7 +461,9 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       nativeRef.current = tor || compactVia(mode) ? null : await prepareNative();
       const eph = createEphemeralKeyPair();
       ephemeralRef.current = eph;
-      const offer = createInvitation("offer", withOnion(withNative(sdp, nativeRef.current), tor), identity.keyPair, eph.publicKey);
+      const kem = createKemKeyPair();
+      kemSecretRef.current = kem.secretKey;
+      const offer = createInvitation("offer", withKemOffer(withOnion(withNative(sdp, nativeRef.current), tor), kem.publicKey), identity.keyPair, eph.publicKey);
       offerRef.current = offer;
       const payload = await encodeInvitation(offer);
       rememberLabInvitation(payload);
@@ -550,12 +558,14 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     nativeRef.current = null; // the link owns the socket now (or it was closed)
     await link.acceptAnswer(answer.sdp);
     await completeHandshake(link, identity.did, answer.publicKey, CONNECT_TIMEOUT_MS);
+    const kemSecret = kemSecretForAnswer(offer.sdp, answer.sdp, kemSecretRef.current);
     const session = SecureSession.derive({
       role: "initiator",
       myIdentity: identity.keyPair,
       myEphemeral: eph,
       peerIdentityPublicKey: answer.publicKey,
       peerEphemeralPublicKey: answer.ephemeralPublicKey,
+      ...(kemSecret ? { kemSecret } : {}),
     });
     afterHandshake(link, session, answer.publicKey);
   }
@@ -754,7 +764,19 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
         peerEphemeralPublic: offer.ephemeralPublicKey,
         offerNonce: offer.nonce,
       });
-      const answer = createInvitation("answer", withOnion(withNative(sdp, native), tor), identity.keyPair, eph.publicKey, {
+      // Sound and light answers are too small for the ML-KEM ciphertext. Those stay classical.
+      const via = compactVia(mode);
+      const compactBytes = via ? compactAnswerOrNull(sdp, eph, offer, via) : null;
+      let answerSdp = withOnion(withNative(sdp, native), tor);
+      let kemSecret: Uint8Array | null = null;
+      if (!compactBytes) {
+        const hybrid = kemSecretForOffer(offer.sdp, answerSdp);
+        if (hybrid) {
+          answerSdp = hybrid.answerSdp;
+          kemSecret = hybrid.secret;
+        }
+      }
+      const answer = createInvitation("answer", answerSdp, identity.keyPair, eph.publicKey, {
         answersNonce: offer.nonce,
       });
       const payload = await encodeInvitation(answer);
@@ -775,8 +797,6 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       } else {
         pendingHexRef.current = await encodeInvitationHex(answer);
         // Sound/light mode: a compact answer to send; too big or odd SDP falls back to the QR code.
-        const via = compactVia(mode);
-        const compactBytes = via ? compactAnswerOrNull(sdp, eph, offer, via) : null;
         compactAnswerRef.current = via && compactBytes ? { via, bytes: compactBytes } : null;
         await getProvider().sendAnswer(toSignalingPayload(answer, payload));
       }
@@ -787,6 +807,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
         myEphemeral: eph,
         peerIdentityPublicKey: offer.publicKey,
         peerEphemeralPublicKey: offer.ephemeralPublicKey,
+        ...(kemSecret ? { kemSecret } : {}),
       });
       afterHandshake(link, session, offer.publicKey);
     } catch (err) {

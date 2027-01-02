@@ -33,9 +33,11 @@ import {
 } from "../p2p/invitation";
 import { CONNECT_TIMEOUT_MS, PeerLink } from "../p2p/peer";
 import { createEphemeralKeyPair, SecureSession, type EphemeralKeyPair } from "../p2p/secureSession";
+import { createKemKeyPair, kemSecretForAnswer, kemSecretForOffer, withKemOffer } from "../p2p/pqHandshake";
 import { completeHandshake } from "../p2p/session";
 import { bytesToBase64Url } from "../p2p/encoding";
 import { MAX_RELAY_INVITATION_CHARS } from "./groupChat";
+import { stripNativeLines } from "../native/endpoint";
 
 /** What auto-linking needs from a link. PeerLink has all of it. */
 export type AutoLink = Pick<PeerLink, "send" | "onMessage" | "waitForOpen" | "close" | "isOpen" | "acceptAnswer"> &
@@ -75,6 +77,8 @@ interface PendingOffer {
   peer: DidKey;
   link: AutoLink;
   eph: EphemeralKeyPair;
+  kemSecret: Uint8Array | null;
+  offerSdp: string;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -115,12 +119,18 @@ export class GroupLinker {
       const made = await this.opts.factory.createOffer();
       link = made.link;
       const eph = createEphemeralKeyPair();
-      const offer = createInvitation("offer", made.sdp, this.opts.identity, eph.publicKey);
-      const text = await encodeInvitation(offer);
+      const kem = createKemKeyPair();
+      const hybridOffer = createInvitation("offer", withKemOffer(made.sdp, kem.publicKey), this.opts.identity, eph.publicKey);
+      const hybridText = await encodeInvitation(hybridOffer);
+      // The pairwise frame is capped. If the ML-KEM key does not fit, this link stays classical.
+      const offer = hybridText.length <= MAX_RELAY_INVITATION_CHARS
+        ? hybridOffer
+        : createInvitation("offer", made.sdp, this.opts.identity, eph.publicKey, { nonce: hybridOffer.nonce });
+      const text = offer === hybridOffer ? hybridText : await encodeInvitation(offer);
       if (text.length > MAX_RELAY_INVITATION_CHARS) throw new LinkerError("Поканата е твърде голяма за препращане.");
       const nonce = bytesToBase64Url(offer.nonce);
       const timer = setTimeout(() => this.dropOffer(nonce), this.timeoutMs * 2);
-      this.offers.set(nonce, { peer, link, eph, timer });
+      this.offers.set(nonce, { peer, link, eph, kemSecret: offer === hybridOffer ? kem.secretKey : null, offerSdp: offer.sdp, timer });
       await this.opts.relay(peer, text);
     } catch (err) {
       link?.close();
@@ -159,10 +169,11 @@ export class GroupLinker {
     this.busy.add(from);
     let link: AutoLink | null = null;
     try {
-      const made = await this.opts.factory.createAnswer(offer.sdp);
+      const made = await this.opts.factory.createAnswer(stripNativeLines(offer.sdp));
       link = made.link;
       const eph = createEphemeralKeyPair();
-      const answer = createInvitation("answer", made.sdp, this.opts.identity, eph.publicKey, { answersNonce: offer.nonce });
+      const hybrid = kemSecretForOffer(offer.sdp, made.sdp);
+      const answer = createInvitation("answer", hybrid?.answerSdp ?? made.sdp, this.opts.identity, eph.publicKey, { answersNonce: offer.nonce });
       const text = await encodeInvitation(answer);
       if (text.length > MAX_RELAY_INVITATION_CHARS) throw new LinkerError("Поканата е твърде голяма за препращане.");
       // Start waiting before the answer leaves, so the hello cannot be missed.
@@ -176,6 +187,7 @@ export class GroupLinker {
         myEphemeral: eph,
         peerIdentityPublicKey: offer.publicKey,
         peerEphemeralPublicKey: offer.ephemeralPublicKey,
+        ...(hybrid ? { kemSecret: hybrid.secret } : {}),
       });
       this.opts.linked(from, offer.publicKey, link, session);
       link = null;
@@ -194,15 +206,17 @@ export class GroupLinker {
     clearTimeout(pending.timer);
     let link: AutoLink | null = pending.link;
     try {
-      await link.acceptAnswer(answer.sdp);
+      await link.acceptAnswer(stripNativeLines(answer.sdp));
       await completeHandshake(link, this.myDid, answer.publicKey, this.timeoutMs);
       if (this.closed) throw new LinkerError("Групата е затворена.");
+      const kemSecret = kemSecretForAnswer(pending.offerSdp, answer.sdp, pending.kemSecret);
       const session = SecureSession.derive({
         role: "initiator",
         myIdentity: this.opts.identity,
         myEphemeral: pending.eph,
         peerIdentityPublicKey: answer.publicKey,
         peerEphemeralPublicKey: answer.ephemeralPublicKey,
+        ...(kemSecret ? { kemSecret } : {}),
       });
       this.opts.linked(from, answer.publicKey, link, session);
       link = null;

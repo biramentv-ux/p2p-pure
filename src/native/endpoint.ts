@@ -51,7 +51,7 @@ export function stripNativeLines(sdp: string): string {
   if (!sdp.includes("a=x-p2p-")) return sdp;
   return sdp
     .split(/(?<=\n)/)
-    .filter((l) => !l.startsWith("a=x-p2p-native:") && !l.startsWith("a=x-p2p-onion:"))
+    .filter((l) => !l.startsWith("a=x-p2p-native:") && !l.startsWith("a=x-p2p-onion:") && !l.startsWith("a=x-p2p-kem:"))
     .join("");
 }
 
