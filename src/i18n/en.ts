@@ -157,6 +157,7 @@ export const EN_DICTIONARY: Record<string, string> = {
   "Съобщението не можа да се разшифрова.": "The message could not be decrypted.",
   "Получавам снимка": "Receiving photo",
   "Съобщението не беше изпратено.": "The message was not sent.",
+  "Съобщението ще се изпрати, щом пристигне първото съобщение.": "The message will be sent when the first message arrives.",
   "Устройството не поддържа локация.": "This device does not support location.",
   "Не успях да определя локацията навреме. Провери разрешението за локация.":
     "I could not get the location in time. Check the location permission.",

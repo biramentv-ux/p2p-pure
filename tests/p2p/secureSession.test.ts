@@ -164,6 +164,16 @@ describe("SecureSession", () => {
     expect(new Set(burstStartDh).size).toBe(burstStartDh.length);
   });
 
+  it("the responder cannot send until the initiator's first message arrives", async () => {
+    const { initiator, responder } = pair();
+    expect(initiator.canSend()).toBe(true);
+    expect(responder.canSend()).toBe(false);
+    await expect(responder.seal("рано")).rejects.toThrow("Cannot send before the peer's first message arrives.");
+    await responder.open(await initiator.seal("първо"));
+    expect(responder.canSend()).toBe(true);
+    expect(await initiator.open(await responder.seal("вече може"))).toBe("вече може");
+  });
+
   it("wire format carries n, pn and dh and no plaintext", async () => {
     const { initiator, responder } = pair();
     await responder.open(await initiator.seal("first"));

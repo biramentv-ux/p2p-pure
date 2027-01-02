@@ -271,6 +271,14 @@ export class SecureSession {
   }
 
   /**
+   * False only on the responder, until the initiator's first message arrives.
+   * After that message the sending chain is created on the next seal.
+   */
+  canSend(): boolean {
+    return this.cks !== null || this.dhr !== null;
+  }
+
+  /**
    * Changes the suite for messages sent from now on. Both sides must agree on this
    * first (see suiteNegotiation.ts); the session itself does not check consent.
    * Keys and the ratchet are unchanged.

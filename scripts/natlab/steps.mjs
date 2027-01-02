@@ -116,22 +116,8 @@ export function createSteps(page, { base, password = "natlab parola 2026" }) {
       await page.getByRole("button", { name: "Думите съвпадат" }).click();
       await step("open", () => page.locator(".chat").waitFor({ timeout: waitMs }));
       if (send) {
-        const sendOnce = async () => {
-          await page.locator(".composer input").fill(send);
-          await page.getByRole("button", { name: "Изпрати" }).click();
-        };
-        await sendOnce();
-        const outgoing = page.locator(".messages .msg.out").filter({ hasText: send });
-        try {
-          await outgoing.waitFor({ timeout: 1500 });
-        } catch {
-          // The responder cannot send until the initiator's first message arrives.
-          // On a lossy link that message can land after the chat opens, and a failed
-          // send clears the composer. Wait for it, then send again.
-          await page.locator(".messages .msg.in").first().waitFor({ timeout: waitMs });
-          await sendOnce();
-          await outgoing.waitFor({ timeout: waitMs });
-        }
+        await page.locator(".composer input").fill(send);
+        await page.getByRole("button", { name: "Изпрати" }).click();
       }
       if (expect) await step("receive", () => page.locator(".messages .msg.in").filter({ hasText: expect }).waitFor({ timeout: waitMs }));
       return { ok: true };

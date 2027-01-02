@@ -204,6 +204,7 @@ export const ES_DICTIONARY: Record<string, string> = {
   "Съобщението не можа да се разшифрова.": "No se pudo descifrar el mensaje.",
   "Получавам снимка": "Recibiendo foto",
   "Съобщението не беше изпратено.": "El mensaje no se envió.",
+  "Съобщението ще се изпрати, щом пристигне първото съобщение.": "El mensaje se enviará cuando llegue el primer mensaje.",
   "Устройството не поддържа локация.": "Este dispositivo no admite la ubicación.",
   "Не успях да определя локацията навреме. Провери разрешението за локация.": "No pude obtener la ubicación a tiempo. Revisa el permiso de ubicación.",
   "Не успях да определя локацията.": "No pude obtener la ubicación.",
