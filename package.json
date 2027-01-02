@@ -69,7 +69,7 @@
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.6.0",
+    "@capacitor/cli": "^9.2.1",
     "@tauri-apps/cli": "2.12.6",
     "@types/node": "^26.6.11",
     "@types/qrcode": "^1.5.6",
