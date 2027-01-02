@@ -224,6 +224,21 @@ export function teardown() {
 }
 
 /** The namespace each side's browser runs in. */
+/**
+ * Firefox does not start ICE gathering on an IPv6-only host until it also sees a local
+ * IPv4 address and a default route. The router still has no IPv4, so this route cannot
+ * carry the connection. Chromium gathers IPv6 without it.
+ */
+export function firefoxIpv6Gathering(side, family) {
+  if (family !== "v6") return [];
+  const s = SIDE[side];
+  const lanH = `e${s.tag}`;
+  return [
+    ["ip", "netns", "exec", s.h, "ip", "addr", "add", `${s.lan4}.2/24`, "dev", lanH],
+    ["ip", "netns", "exec", s.h, "ip", "route", "add", "default", "via", `${s.lan4}.1`],
+  ];
+}
+
 export function hostNamespace(side) {
   return side === "A" ? NS.hA : NS.hB;
 }

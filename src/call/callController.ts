@@ -684,10 +684,19 @@ export const GATHER_WAIT_MS = 3000;
 /**
  * Resolves when ICE gathering is complete, or after GATHER_WAIT_MS. A renegotiation that
  * does not restart ICE has nothing new to gather and returns at once.
+ *
+ * After restartIce(), setLocalDescription can still report "complete" until the new
+ * gathering starts. Returning immediately then sends an offer with no candidates, and
+ * Firefox drops the connection when that restart meets Chromium.
  */
-export function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>, ms = GATHER_WAIT_MS): Promise<void> {
-  if (!pc.iceGatheringState || pc.iceGatheringState === "complete" || !pc.addEventListener) return Promise.resolve();
-  return new Promise((resolve) => {
+export async function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>, ms = GATHER_WAIT_MS): Promise<void> {
+  if (!pc.iceGatheringState || !pc.addEventListener) return;
+  if (pc.iceGatheringState === "complete") {
+    const started = await gatheringStarted(pc, Math.min(ms, 1000));
+    if (!started) return;
+  }
+  if (pc.iceGatheringState === "complete") return;
+  await new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
       pc.removeEventListener?.("icegatheringstatechange", check);
@@ -697,6 +706,26 @@ export function waitForGathering(pc: Pick<RTCPeerConnection, "iceGatheringState"
       if (pc.iceGatheringState === "complete") done();
     };
     const timer = setTimeout(done, ms);
+    pc.addEventListener!("icegatheringstatechange", check);
+  });
+}
+
+/** True if gathering leaves "complete" before the wait ends. */
+function gatheringStarted(
+  pc: Pick<RTCPeerConnection, "iceGatheringState"> & Partial<Pick<RTCPeerConnection, "addEventListener" | "removeEventListener">>,
+  ms: number,
+): Promise<boolean> {
+  if (pc.iceGatheringState !== "complete") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const finish = (started: boolean) => {
+      clearTimeout(timer);
+      pc.removeEventListener?.("icegatheringstatechange", check);
+      resolve(started);
+    };
+    const check = () => {
+      if (pc.iceGatheringState !== "complete") finish(true);
+    };
+    const timer = setTimeout(() => finish(pc.iceGatheringState !== "complete"), ms);
     pc.addEventListener!("icegatheringstatechange", check);
   });
 }

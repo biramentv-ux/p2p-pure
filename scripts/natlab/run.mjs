@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { hostNamespace, NATIVE_SCENARIOS, needsIpv6, NS, planScenario, SCENARIOS, STUN2_V4, STUN_PORT, STUN_URLS, STUN_V4, STUN_V6, teardown } from "./topology.mjs";
+import { firefoxIpv6Gathering, hostNamespace, NATIVE_SCENARIOS, needsIpv6, NS, planScenario, SCENARIOS, STUN2_V4, STUN_PORT, STUN_URLS, STUN_V4, STUN_V6, teardown } from "./topology.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "../..");
@@ -105,6 +105,8 @@ class Agent {
 async function runScenario(s, { netem, ipv6, browserA, browserB }) {
   for (const c of teardown()) sh(c, { allowFail: true });
   for (const c of planScenario(s, { netem, ipv6 })) sh(c);
+  if (browserA === "firefox") for (const c of firefoxIpv6Gathering("A", s.a.family)) sh(c);
+  if (browserB === "firefox") for (const c of firefoxIpv6Gathering("B", s.b.family)) sh(c);
   const stunArgs = ["--host", STUN_V4, "--port", String(STUN_PORT), ...(ipv6 ? ["--host6", STUN_V6] : [])];
   const stun = spawn("ip", ["netns", "exec", NS.wan, process.execPath, path.join(HERE, "stun.mjs"), ...stunArgs], { stdio: "ignore" });
   const a = new Agent("A", browserA);

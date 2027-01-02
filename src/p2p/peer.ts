@@ -41,6 +41,12 @@ export const ICE_SERVERS: RTCIceServer[] = STUN_SERVERS;
 const SEND_BUFFER_HIGH = 512 * 1024;
 export const DATA_CHANNEL_LABEL = "p2pm";
 const ICE_GATHER_TIMEOUT_MS = 8_000;
+
+/** Protocol, address, port, and type of one ICE candidate line, or null if the line is not a candidate. */
+function candidateIdentity(line: string): string | null {
+  const match = /^candidate:\S+ \d+ (\S+) \d+ (\S+) (\d+) typ (\S+)/i.exec(line.trim());
+  return match ? `${match[1]} ${match[2]} ${match[3]} ${match[4]}`.toLowerCase() : null;
+}
 export const CONNECT_TIMEOUT_MS = 30_000;
 
 export class PeerLinkError extends Error {
@@ -402,9 +408,20 @@ export class PeerLink {
     }
     const local = this.pc.localDescription;
     if (!local) throw new PeerLinkError("No local description after ICE gathering.");
-    // Firefox can emit a candidate, including the STUN address, before it writes
-    // that line into localDescription. Keep every candidate the gather already saw.
-    const missing = seen.filter((line) => !local.sdp.includes(line));
+    // Firefox can emit a candidate before it writes that line into localDescription.
+    // The event text often adds fields the SDP line does not, so compare the
+    // protocol, address, port, and type rather than the raw strings. A duplicated
+    // candidate makes Firefox ignore the whole offer and gather nothing.
+    const present = new Set(
+      local.sdp
+        .split(/\r?\n/)
+        .map((line) => candidateIdentity(line.startsWith("a=") ? line.slice(2) : line))
+        .filter((key) => key !== null),
+    );
+    const missing = seen.filter((line) => {
+      const key = candidateIdentity(line);
+      return key !== null && !present.has(key);
+    });
     if (missing.length === 0) return local.sdp;
     const extra = missing.map((line) => `a=${line}`).join("\r\n");
     return `${local.sdp.replace(/\s*$/, "")}\r\n${extra}\r\n`;

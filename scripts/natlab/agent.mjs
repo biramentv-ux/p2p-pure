@@ -44,7 +44,17 @@ function serve() {
 const { base } = await serve();
 const browser =
   BROWSER === "firefox"
-    ? await firefox.launch({ executablePath: process.env.FIREFOX_PATH, headless: true, firefoxUserPrefs: { "media.peerconnection.ice.obfuscate_host_addresses": false } })
+    ? await firefox.launch({
+        executablePath: process.env.FIREFOX_PATH,
+        headless: true,
+        firefoxUserPrefs: {
+          "media.peerconnection.ice.obfuscate_host_addresses": false,
+          // The socket process accepts the remote description and then never hands
+          // the candidates to ICE, so no connectivity check is sent. Gathering still
+          // works. Running networking in the parent process restores the checks.
+          "network.process.enabled": false,
+        },
+      })
     : await chromium.launch({
         executablePath: process.env.CHROME_PATH,
         headless: true,
