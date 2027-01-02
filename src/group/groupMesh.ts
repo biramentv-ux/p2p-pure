@@ -29,6 +29,7 @@
 import type { DidKey, Ed25519KeyPair } from "../identity/types";
 import { base64UrlToBytes, bytesToBase64Url } from "../p2p/encoding";
 import type { CipherSuite } from "../p2p/cipherSuite";
+import { MlsGroup, type MlsMemberKeys } from "./mlsGroup";
 import { newProposalId } from "../p2p/suiteNegotiation";
 import {
   verifyIntro,
@@ -83,6 +84,15 @@ export class GroupMesh {
   /** Candidates the admin introduced to this member (signed gintro), with their expiry. */
   private readonly intros = new Map<DidKey, { name: string; exp: number }>();
   private chat: GroupChat | null;
+  private mls: MlsGroup | null = null;
+  private mlsReady: Promise<void> = Promise.resolve();
+  private mlsKeys: MlsMemberKeys | null = null;
+  private readonly mlsPackages = new Map<DidKey, string>();
+  private pendingWelcome: { welcome: string; tree: string } | null = null;
+  private joinedAnnounced = false;
+  /** Saved MLS state to restore. Undefined means a new group, which creates MLS state. */
+  private readonly mlsCommits: string[] = [];
+  private readonly parts = new Map<string, { n: number; chunks: Map<number, string> }>();
   private pendingState: GroupState | null = null;
   private pendingSnapshot: Snapshot | null = null;
   private joinSent = false;
@@ -92,11 +102,30 @@ export class GroupMesh {
   private readonly keys: Ed25519KeyPair;
   private readonly events: MeshEvents;
 
-  constructor(keys: Ed25519KeyPair, events: MeshEvents, chat: GroupChat | null = null) {
+  constructor(keys: Ed25519KeyPair, events: MeshEvents, chat: GroupChat | null = null, savedMls?: string | null) {
     this.keys = keys;
     this.events = events;
     this.chat = chat;
     this.myDid = publicKeyToDidKey(keys.publicKey);
+    if (chat?.isAdmin && savedMls === undefined) this.mlsReady = this.startMls(chat.snapshot.groupId);
+    else if (savedMls) this.mlsReady = this.restoreMls(savedMls);
+  }
+
+  setSavedCommits(commits: string[] | undefined): void {
+    if (commits) this.mlsCommits.push(...commits);
+  }
+
+  private async startMls(groupId: string): Promise<void> {
+    const made = await MlsGroup.create(groupId, this.myDid);
+    this.mls = made.group;
+  }
+
+  private async restoreMls(saved: string): Promise<void> {
+    this.mls = await MlsGroup.restore(saved);
+  }
+
+  whenMlsReady(): Promise<void> {
+    return this.mlsReady;
   }
 
   /** The group as this device knows it: the full state, or the pending state for a candidate. */
@@ -121,7 +150,10 @@ export class GroupMesh {
 
   /** The record to save between sessions, or null when this device is not (or no longer) a member. */
   exportSecrets(): GroupSecrets | null {
-    return this.chat?.exportSecrets() ?? null;
+    const secrets = this.chat?.exportSecrets() ?? null;
+    if (secrets && this.mls) secrets.mls = this.mls.exportState();
+    if (secrets && this.mlsCommits.length) secrets.mlsCommits = [...this.mlsCommits];
+    return secrets;
   }
 
   /**
@@ -145,8 +177,13 @@ export class GroupMesh {
     if (!chat) return;
     const epoch = chat.snapshot.epoch;
     const key = chat.keyFor(epoch);
-    await this.sendTo(did, chat.signedSnapshot());
+    const snapshotSend = this.sendTo(did, chat.signedSnapshot());
+    await this.mlsReady;
+    await snapshotSend;
     if (key) await this.sendTo(did, { t: "gkey", g: chat.snapshot.groupId, e: epoch, key: bytesToBase64Url(key) });
+    for (const commit of this.mlsCommits) {
+      await this.sendTo(did, { t: "gmlscommit", g: chat.snapshot.groupId, commit }).catch(() => undefined);
+    }
     await this.introduceOthersTo(did);
   }
 
@@ -234,6 +271,12 @@ export class GroupMesh {
   /** Admin: sends a text message to every linked member. */
   async sendMessage(text: string): Promise<void> {
     if (!this.chat) throw new GroupError("not-member", "Още не сте в групата.");
+    await this.mlsReady;
+    if (this.mls) {
+      const ct = await this.mls.seal(text);
+      await this.broadcast({ t: "gmls", g: this.chat.snapshot.groupId, f: this.myDid, ct });
+      return;
+    }
     const wire = await this.chat.seal(text);
     await this.broadcast(wire);
   }
@@ -264,6 +307,16 @@ export class GroupMesh {
   async drop(did: DidKey): Promise<DidKey[]> {
     this.requireAdmin();
     const { snapshot, keyFor } = this.chat!.dropMember(did);
+    await this.mlsReady;
+    let commit: string | null = null;
+    if (this.mls) {
+      try {
+        commit = await this.mls.remove(this.mls.leafOf(did));
+        if (commit) this.mlsCommits.push(commit);
+      } catch {
+        commit = null;
+      }
+    }
     const removedLink = this.links.get(did);
     this.links.delete(did);
     const later: DidKey[] = [];
@@ -275,6 +328,7 @@ export class GroupMesh {
       try {
         await this.sendTo(member, snapshot);
         await this.sendTo(member, wire);
+        if (commit) await this.sendTo(member, { t: "gmlscommit", g: snapshot.state.groupId, commit });
       } catch {
         later.push(member);
       }
@@ -289,6 +343,11 @@ export class GroupMesh {
   async handle(from: DidKey, plaintext: string): Promise<void> {
     const wire = decodeGroupWire(plaintext);
     if (!wire) return;
+    if (wire.t === "gpart") {
+      const assembled = this.takePart(from, wire);
+      if (assembled) await this.handle(from, assembled);
+      return;
+    }
     try {
       await this.dispatch(from, wire);
     } catch (err) {
@@ -359,9 +418,36 @@ export class GroupMesh {
             key: base64UrlToBytes(wire.key),
           });
           this.pendingState = null;
-          this.events.joined();
           this.events.membership(this.chat.snapshot);
+          await this.finishMlsJoin();
+          this.announceJoined();
         }
+        return;
+      }
+      case "gmlskp": {
+        if (!this.isAdmin || wire.g !== this.chat?.snapshot.groupId) return;
+        this.mlsPackages.set(from, wire.kp);
+        return;
+      }
+      case "gmlswelcome": {
+        if (from !== this.adminDid()) return;
+        this.pendingWelcome = { welcome: wire.welcome, tree: wire.tree };
+        await this.finishMlsJoin();
+        return;
+      }
+      case "gmlscommit": {
+        if (from !== this.adminDid() || !this.mls) return;
+        try {
+          await this.mls.open(wire.commit);
+        } catch {
+          /* already applied, or from before this member joined */
+        }
+        return;
+      }
+      case "gmls": {
+        if (!this.chat || wire.f !== from || !this.mls) return;
+        const text = await this.mls.open(wire.ct);
+        if (text !== null) this.events.message(wire.f, text);
         return;
       }
       case "gmsg": {
@@ -434,11 +520,37 @@ export class GroupMesh {
   }
 
   /** Admin: a member is admitted. Everyone gets the new snapshot; the new member gets its key too. */
+  private async finishMlsJoin(): Promise<void> {
+    if (!this.chat || !this.pendingWelcome || !this.mlsKeys || this.mls) return;
+    this.mls = await MlsGroup.join(this.pendingWelcome.welcome, this.mlsKeys, this.pendingWelcome.tree);
+    this.pendingWelcome = null;
+    this.announceJoined();
+  }
+
+  private announceJoined(): void {
+    if (!this.chat || this.joinedAnnounced) return;
+    // A new group waits for the MLS welcome. A group saved before MLS joins on the epoch key.
+    if (!this.mls && this.mlsKeys) return;
+    this.joinedAnnounced = true;
+    this.events.joined();
+  }
+
   private async admit(did: DidKey, name: string): Promise<void> {
     const { snapshot, keyFor } = this.chat!.admitMember({ did, name });
     for (const [member, wire] of keyFor) {
       await this.sendTo(member, snapshot);
       await this.sendTo(member, wire);
+    }
+    await this.mlsReady;
+    const kp = this.mlsPackages.get(did);
+    if (this.mls && kp) {
+      const added = await this.mls.add(kp);
+      this.mlsCommits.push(added.commit);
+      await this.sendTo(did, { t: "gmlswelcome", g: snapshot.state.groupId, welcome: added.welcome, tree: added.tree });
+      for (const member of snapshot.state.members) {
+        if (member.did === this.myDid || member.did === did) continue;
+        await this.sendTo(member.did, { t: "gmlscommit", g: snapshot.state.groupId, commit: added.commit }).catch(() => undefined);
+      }
     }
     this.events.membership(this.chat!.snapshot);
     // Candidates still waiting must link with the new member too: they get the new member
@@ -457,6 +569,9 @@ export class GroupMesh {
     const admin = this.pendingState.creatorDid;
     if (!this.links.has(admin)) return;
     this.joinSent = true;
+    const context = await MlsGroup.context();
+    this.mlsKeys = await MlsGroup.keyPackage(context, this.myDid);
+    await this.sendTo(admin, { t: "gmlskp", g: this.pendingState.groupId, kp: this.mlsKeys.keyPackage });
     await this.sendTo(admin, signJoinRequest(this.keys, this.pendingState.groupId, this.linkedDids));
   }
 
@@ -473,7 +588,36 @@ export class GroupMesh {
   private async sendTo(did: DidKey, wire: GroupWire): Promise<void> {
     const send = this.links.get(did);
     if (!send) throw new GroupError("not-member", "Няма връзка с този участник.");
-    await send(encodeGroupWire(wire));
+    await this.sendText(send, encodeGroupWire(wire));
+  }
+
+  private async sendText(send: LinkSend, text: string): Promise<void> {
+    if (text.length <= 3000) {
+      await send(text);
+      return;
+    }
+    const id = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(8)));
+    const n = Math.ceil(text.length / 2500);
+    for (let i = 0; i < n; i++) {
+      await send(encodeGroupWire({ t: "gpart", id, i, n, data: text.slice(i * 2500, (i + 1) * 2500) }));
+    }
+  }
+
+  private takePart(from: DidKey, part: GroupWire & { t: "gpart" }): string | null {
+    const key = `${from}|${part.id}`;
+    const slot = this.parts.get(key) ?? { n: part.n, chunks: new Map<number, string>() };
+    if (slot.n !== part.n) return null;
+    slot.chunks.set(part.i, part.data);
+    this.parts.set(key, slot);
+    if (slot.chunks.size !== slot.n) return null;
+    this.parts.delete(key);
+    let text = "";
+    for (let i = 0; i < slot.n; i++) {
+      const chunk = slot.chunks.get(i);
+      if (chunk === undefined) return null;
+      text += chunk;
+    }
+    return text;
   }
 
   /** Best effort: a missing or failed link does not stop the others. */

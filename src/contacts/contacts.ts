@@ -43,6 +43,8 @@ export interface Contact {
   replacedBy?: KeyChange;
   /** П7: signed statements this contact gave me ("you are the new key of <old>"), to show others. */
   vouchesForMe?: Vouch[];
+  /** Nostr public key this contact uses for gift-wrapped reconnect invitations. */
+  nostrPub?: string;
 }
 
 /** One side of a key change: the other contact, and who confirmed it (names, as I saw them). */
@@ -145,6 +147,7 @@ function toJson(c: Contact): string {
     ...(c.succeeds ? { su: c.succeeds } : {}),
     ...(c.replacedBy ? { rb: c.replacedBy } : {}),
     ...(c.vouchesForMe?.length ? { vfm: c.vouchesForMe.slice(-MAX_VOUCHES_PER_CONTACT) } : {}),
+    ...(c.nostrPub ? { np: c.nostrPub } : {}),
   });
 }
 
@@ -176,6 +179,7 @@ function fromJson(text: string): Contact | null {
       const vs = o.vfm.map(parseVouch).filter((v): v is Vouch => v !== null);
       if (vs.length) c.vouchesForMe = vs.slice(-MAX_VOUCHES_PER_CONTACT);
     }
+    if (typeof o.np === "string" && /^[0-9a-f]{64}$/.test(o.np)) c.nostrPub = o.np;
     return c;
   } catch {
     return null;

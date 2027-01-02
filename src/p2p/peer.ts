@@ -73,6 +73,7 @@ export class PeerLink {
   private closed = false;
   /** What the other side said in its hello (session.ts); null until the handshake is done. */
   peerProtocol?: PeerProtocol;
+  peerGiftWrap?: string;
   /** Notified once when the link stops working after (or before) it opened. */
   private closeHandlers = new Set<(reason: string) => void>();
   private closeReason: string | null = null;

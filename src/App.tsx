@@ -31,7 +31,7 @@ import { purgeExpired } from "./history/messageStore";
 import { SWEEP_MS } from "./history/disappearing";
 import { parkedFiles } from "./p2p/fileTransfer";
 import { listContacts } from "./contacts/contacts";
-import { RV_EVENT, configuredRelays, rendezvousEnabled } from "./rendezvous/settings";
+import { RV_EVENT, configuredRelays, giftWrapEnabled, rendezvousEnabled } from "./rendezvous/settings";
 import type { Rendezvous } from "./rendezvous/rendezvous";
 import { installNotifier, notifyIncoming, previewText } from "./notify/notifier";
 import "./App.css";
@@ -284,6 +284,35 @@ function App() {
       setRvIncoming(null);
     };
   }, [state, rvOn]);
+
+  // Stored reconnect invitations. Fetched once after unlock, and only when the person opted in.
+  useEffect(() => {
+    if (state.kind !== "unlocked" || !giftWrapEnabled()) return;
+    let alive = true;
+    const secret = state.identity.keyPair.secretKey;
+    void Promise.all([import("./rendezvous/giftWrap"), import("./rendezvous/giftMailbox"), import("./contacts/contacts")]).then(
+      async ([{ giftWrapPublic, giftWrapSecret }, { fetchGiftWraps }, { listContacts }]) => {
+        const wrapSecret = giftWrapSecret(secret);
+        try {
+          const wraps = await fetchGiftWraps(wrapSecret, giftWrapPublic(secret));
+          if (!alive) return;
+          const contacts = await listContacts().catch(() => []);
+          for (const wrap of wraps) {
+            if (wrap.payload.k !== "offer") continue;
+            const contact = contacts.find((c) => c.did === wrap.payload.from && c.nostrPub === wrap.senderPub);
+            if (!contact) continue;
+            setRvIncoming({ contact, offer: wrap.payload.inv });
+            break;
+          }
+        } finally {
+          wrapSecret.fill(0);
+        }
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [state]);
 
   // Disappearing messages: expired rows (and their files) leave the device, also while locked.
   // Paused file transfers past their 30 minutes are forgotten here too.

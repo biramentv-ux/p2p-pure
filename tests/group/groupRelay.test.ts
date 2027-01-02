@@ -55,7 +55,11 @@ class Net {
   }
 
   async flush(): Promise<void> {
-    while (this.queue.length) await this.queue.shift()!();
+    for (let i = 0; i < 30; i++) {
+      while (this.queue.length) await this.queue.shift()!();
+      await new Promise((r) => setTimeout(r, 0));
+      if (this.queue.length === 0 && i > 2) return;
+    }
   }
 }
 

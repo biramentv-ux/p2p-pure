@@ -158,6 +158,10 @@ export const EN_DICTIONARY: Record<string, string> = {
   "Получавам снимка": "Receiving photo",
   "Съобщението не беше изпратено.": "The message was not sent.",
   "Съобщението ще се изпрати, щом пристигне първото съобщение.": "The message will be sent when the first message arrives.",
+  "Запечатай поканата с кратък код": "Seal the invitation with a short code",
+  "Код за запечатване": "Sealing code",
+  "Пази поканата за повторно свързване, докато другият е офлайн": "Keep the reconnect invitation while the other person is offline",
+  "Запечатаната покана остава на релето до 10 минути, само ако и двамата сте включили тази опция и вече сте се свързвали. Релето пази шифрования текст и вижда ключа на получателя. Съобщения от чата не се пазят. Връзката пак иска и двамата да са онлайн.": "The sealed invitation stays on the relay for up to 10 minutes, only if both of you turned this on and have connected before. The relay stores the ciphertext and sees the recipient key. Chat messages are not stored. The connection still needs both people online.",
   "Устройството не поддържа локация.": "This device does not support location.",
   "Не успях да определя локацията навреме. Провери разрешението за локация.":
     "I could not get the location in time. Check the location permission.",

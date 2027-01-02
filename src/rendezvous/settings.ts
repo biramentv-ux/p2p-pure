@@ -17,7 +17,27 @@ export function rendezvousEnabled(): boolean {
 
 export function setRendezvousEnabled(enabled: boolean): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ enabled }));
+    const prev = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { giftWrap?: boolean };
+    localStorage.setItem(KEY, JSON.stringify({ enabled, giftWrap: prev.giftWrap === true }));
+  } catch {
+    /* private mode: on for this session only */
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(RV_EVENT));
+}
+
+/** Stored reconnect invitations. Off by default: relays keep the ciphertext until it expires. */
+export function giftWrapEnabled(): boolean {
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? "{}").giftWrap === true;
+  } catch {
+    return false;
+  }
+}
+
+export function setGiftWrapEnabled(giftWrap: boolean): void {
+  try {
+    const prev = JSON.parse(localStorage.getItem(KEY) ?? "{}") as { enabled?: boolean };
+    localStorage.setItem(KEY, JSON.stringify({ enabled: prev.enabled === true, giftWrap }));
   } catch {
     /* private mode: on for this session only */
   }

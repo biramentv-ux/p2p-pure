@@ -75,6 +75,7 @@ export const MAX_SKIPPED_TOTAL = 1000;
 
 const enc = new TextEncoder();
 const LABEL_ROOT = enc.encode("p2p-messenger/session/root/v1");
+const LABEL_ROOT_HYBRID = enc.encode("p2p-messenger/session/root/v2-hybrid");
 const LABEL_RATCHET = enc.encode("p2p-messenger/session/ratchet/v2");
 const MSG_TYPE = "msg";
 const MAX_PLAINTEXT_CHARS = 4_000;
@@ -214,6 +215,8 @@ interface DeriveParams {
   myEphemeral: EphemeralKeyPair;
   peerIdentityPublicKey: Uint8Array;
   peerEphemeralPublicKey: Uint8Array;
+  /** ML-KEM-768 shared secret. Absent means the classical X25519 root. */
+  kemSecret?: Uint8Array;
 }
 
 interface SessionState {
@@ -298,7 +301,10 @@ export class SecureSession {
 
     const [dh1, dh2] =
       p.role === "initiator" ? [idToPeerEph, ephToPeerId] : [ephToPeerId, idToPeerEph];
-    const ikm = concat(dh1, dh2, ephToEph);
+    if (p.kemSecret && p.kemSecret.length !== 32) {
+      throw new SessionError("Post-quantum secret must be 32 bytes.");
+    }
+    const ikm = p.kemSecret ? concat(dh1, dh2, ephToEph, p.kemSecret) : concat(dh1, dh2, ephToEph);
 
     const myIdPub = p.myIdentity.publicKey;
     const peerIdPub32 = p.peerIdentityPublicKey;
@@ -310,7 +316,7 @@ export class SecureSession {
         : concat(peerIdPub32, myIdPub, peerEphPub, myEphPub);
     const salt = sha256(transcript);
 
-    const root = hkdf(sha256, ikm, salt, LABEL_ROOT, 32);
+    const root = hkdf(sha256, ikm, salt, p.kemSecret ? LABEL_ROOT_HYBRID : LABEL_ROOT, 32);
     const sendDirection = p.role === "initiator" ? 0x49 : 0x52; // 'I' / 'R'
     const recvDirection = p.role === "initiator" ? 0x52 : 0x49;
 
