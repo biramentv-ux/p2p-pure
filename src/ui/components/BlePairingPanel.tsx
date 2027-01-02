@@ -37,6 +37,9 @@ export function BlePairingPanel({ role, offer, onOffer, onAnswer, onCancel, sess
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [picked, setPicked] = useState(false);
+  const [sealCode] = useState(() => newBleTag() + newBleTag());
+  const [enteredCode, setEnteredCode] = useState("");
+  const [sealed, setSealed] = useState(false);
 
   const [ownSession] = useState(() => new BlePairingSession());
   const sess = session ?? ownSession;
@@ -46,7 +49,7 @@ export function BlePairingPanel({ role, offer, onOffer, onAnswer, onCancel, sess
     cbs.current = { onOffer, onAnswer };
   }, [onOffer, onAnswer]);
 
-  const ready = role === "responder" || offer !== undefined;
+  const ready = (role === "responder" ? !sealed || enteredCode.trim().length >= 8 : offer !== undefined) && (role === "initiator" || !sealed || enteredCode.trim().length >= 8);
 
   useEffect(() => {
     if (!supported || !ready) return;
@@ -60,6 +63,7 @@ export function BlePairingPanel({ role, offer, onOffer, onAnswer, onCancel, sess
           offer: offer ?? "",
           onAnswer: (a) => cbs.current.onAnswer?.(a),
           onStatus: setStatus,
+          sealCode: sealed ? sealCode : undefined,
         })
         .catch(fail);
     } else {
@@ -71,11 +75,12 @@ export function BlePairingPanel({ role, offer, onOffer, onAnswer, onCancel, sess
             return cbs.current.onOffer(o);
           },
           onStatus: setStatus,
+          sealCode: sealed ? enteredCode.trim() : undefined,
         })
         .catch(fail);
     }
     return () => sess.cancel();
-  }, [supported, ready, role, offer, tag, sess, attempt]);
+  }, [supported, ready, role, offer, tag, sess, attempt, sealed, sealCode, enteredCode]);
 
   if (!supported) {
     return <p className="net-hint">{t("Bluetooth работи само в приложението за Android и iOS.")}</p>;
@@ -132,11 +137,32 @@ export function BlePairingPanel({ role, offer, onOffer, onAnswer, onCancel, sess
           <p className="short-code" aria-label={t("Код за Bluetooth")}>
             {tag}
           </p>
+          <label className="confirm-row">
+            <input type="checkbox" checked={sealed} onChange={(e) => setSealed(e.target.checked)} />
+            {t("Запечатай поканата с кратък код")}
+          </label>
+          {sealed && (
+            <p className="short-code" aria-label={t("Код за запечатване")}>
+              {sealCode}
+            </p>
+          )}
         </>
       ) : (
         !picked && (
           <>
             <p>{t("Избери кода, който се вижда на другия телефон.")}</p>
+            <label className="confirm-row">
+              <input type="checkbox" checked={sealed} onChange={(e) => setSealed(e.target.checked)} />
+              {t("Запечатай поканата с кратък код")}
+            </label>
+            {sealed && (
+              <input
+                value={enteredCode}
+                onChange={(e) => setEnteredCode(e.target.value.toUpperCase())}
+                aria-label={t("Код за запечатване")}
+                maxLength={8}
+              />
+            )}
             {devices.length === 0 && !error && <p className="net-hint">{t("Още не е намерен телефон.")}</p>}
             {devices.length > 0 && (
               <ul style={{ listStyle: "none", padding: 0 }}>

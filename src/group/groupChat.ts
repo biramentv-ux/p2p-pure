@@ -90,7 +90,14 @@ export type GroupWire =
    */
   | { t: "grelay"; g: string; to: DidKey; from?: DidKey; inv: string }
   /** "Please send me the group photo with this hash." Answered by anyone who has it. */
-  | { t: "gphoto"; g: string; h: string };
+  | { t: "gphoto"; g: string; h: string }
+  /** MLS handshake or application message, base64url. */
+  | { t: "gmlskp"; g: string; kp: string }
+  | { t: "gmlswelcome"; g: string; welcome: string; tree: string }
+  | { t: "gmlscommit"; g: string; commit: string }
+  | { t: "gmls"; g: string; f: DidKey; ct: string }
+  /** One slice of a group wire that does not fit in a pairwise message. */
+  | { t: "gpart"; id: string; i: number; n: number; data: string };
 
 export function encodeGroupWire(message: GroupWire): string {
   return GROUP_MARK + JSON.stringify(message);
@@ -166,6 +173,20 @@ export function decodeGroupWire(plaintext: string): GroupWire | null {
     case "gphoto":
       return typeof o.g === "string" && typeof o.h === "string" && HASH_HEX.test(o.h)
         ? { t: "gphoto", g: o.g, h: o.h }
+        : null;
+    case "gmlskp":
+      return typeof o.g === "string" && typeof o.kp === "string" && o.kp.length < 20_000 ? { t: "gmlskp", g: o.g, kp: o.kp } : null;
+    case "gmlswelcome":
+      return typeof o.g === "string" && typeof o.welcome === "string" && typeof o.tree === "string"
+        ? { t: "gmlswelcome", g: o.g, welcome: o.welcome, tree: o.tree }
+        : null;
+    case "gmlscommit":
+      return typeof o.g === "string" && typeof o.commit === "string" ? { t: "gmlscommit", g: o.g, commit: o.commit } : null;
+    case "gmls":
+      return typeof o.g === "string" && typeof o.f === "string" && typeof o.ct === "string" ? { t: "gmls", g: o.g, f: o.f, ct: o.ct } : null;
+    case "gpart":
+      return typeof o.id === "string" && typeof o.i === "number" && typeof o.n === "number" && typeof o.data === "string" && o.n > 0 && o.n <= 32 && o.i >= 0 && o.i < o.n && o.data.length <= 3000
+        ? { t: "gpart", id: o.id, i: o.i, n: o.n, data: o.data }
         : null;
     default:
       return null;
@@ -293,6 +314,10 @@ export interface GroupSecrets {
   keys: Array<{ e: number; key: string }>;
   /** Next send counter. */
   counter: number;
+  /** MLS client state. Absent on a group created before MLS. */
+  mls?: string;
+  /** MLS commits this admin has issued, so a member who was offline can catch up. */
+  mlsCommits?: string[];
 }
 
 /**

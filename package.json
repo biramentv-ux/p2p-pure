@@ -65,6 +65,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "ts-mls": "^2.1.0",
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {

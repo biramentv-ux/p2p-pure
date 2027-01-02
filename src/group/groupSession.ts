@@ -206,6 +206,9 @@ export interface GroupSessionOptions {
   /** Where interrupted file transfers wait for the next link (the app's store by default). */
   resumeStore?: FileResumeStore;
   now?: () => number;
+  /** Saved MLS state. `null` restores a pre-MLS group. Omitted on a new group. */
+  mls?: string | null;
+  mlsCommits?: string[];
 }
 
 interface LinkEntry {
@@ -248,6 +251,8 @@ export class GroupSession {
   private readonly findContact: ((did: string) => Promise<Contact | null>) | null;
   private readonly linker: GroupLinker | null;
   private groupId: string | null = null;
+  /** Members seen at the last membership change, so a removal can close their link. */
+  private knownMembers = new Set<string>();
   private savedFingerprint = "";
   private closed = false;
   private photo: string | null = null;
@@ -296,8 +301,11 @@ export class GroupSession {
         // Someone was removed: close the direct link to them, so nothing more goes either way.
         // Invitees and introduced candidates are not members yet and keep their links.
         for (const did of [...this.links.keys()]) {
-          if (!this.mesh.isKnownPeer(did) && !this.mesh.isInvitee(did)) this.drop(did);
+          // A candidate may already be linked before the admin invites them. Only a member
+          // who was removed loses the link.
+          if (this.knownMembers.has(did) && !this.mesh.isKnownPeer(did) && !this.mesh.isInvitee(did)) this.drop(did);
         }
+        this.knownMembers = new Set(this.mesh.state?.members.map((m) => m.did) ?? []);
         // Someone just admitted gets the group's timer from every member linked to it.
         this.syncTimer();
         // Files paused with someone who left the group never continue, linked now or not.
@@ -336,7 +344,8 @@ export class GroupSession {
       relayed: (from, invitation) => this.onRelayed(from, invitation),
       photoRequested: (from, hash) => this.sendPhotoTo(from, hash),
     };
-    this.mesh = new GroupMesh(keys, events, chat);
+    this.mesh = new GroupMesh(keys, events, chat, options.mls);
+    this.mesh.setSavedCommits(options.mlsCommits);
     this.myDid = this.mesh.myDid;
     this.linker = options.linkFactory
       ? new GroupLinker({
@@ -374,6 +383,8 @@ export class GroupSession {
       fileUrls: {},
       timerMs: this.timer.ms,
     };
+    this.knownMembers = new Set(chat?.snapshot.members.map((m) => m.did) ?? []);
+    void this.mesh.whenMlsReady().then(() => this.persist());
     this.refresh();
     this.schedulePrune();
   }
@@ -566,7 +577,7 @@ export class GroupSession {
         continue;
       }
       const history = await loadGroupHistory(historyKey, chat.snapshot.groupId);
-      const session = new GroupSession(keys, { ...options, chat, historyKey, photo: saved.photo, history, timer: saved.timer });
+      const session = new GroupSession(keys, { ...options, chat, historyKey, photo: saved.photo, history, timer: saved.timer, mls: saved.secrets.mls ?? null, mlsCommits: saved.secrets.mlsCommits });
       // The counter moved ahead on restore: save that before anything is sent.
       session.persist();
       return session;

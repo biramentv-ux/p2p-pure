@@ -38,6 +38,13 @@ import type { Rendezvous } from "../../rendezvous/rendezvous";
 import { armNativeLink, dropNative, prepareNative, withNative, type NativePrep } from "../../native/nativePairing";
 import { armTorLink, prepareTor, TOR_ONLY_RTC, torMismatch, torOnlyEnabled, withOnion, type TorPrep } from "../../tor/torPairing";
 import { isIceCandidateFrame, signIceCandidate, verifyIceCandidate, type IceCandidateFrame } from "../../p2p/iceTrickle";
+import { giftWrapEnabled } from "../../rendezvous/settings";
+import { giftWrapPublic, giftWrapSecret } from "../../rendezvous/giftWrap";
+import { publishGiftWrap } from "../../rendezvous/giftMailbox";
+
+function giftWrapPub(secret: Uint8Array): string | undefined {
+  return giftWrapEnabled() ? giftWrapPublic(secret) : undefined;
+}
 
 export interface ConnectedResult {
   contact: Contact;
@@ -477,6 +484,10 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
         }
       });
       setView({ k: "busy", label: t("Търся {name} през интернет… Приложението трябва да е отворено и при него.", { name: expected.name }), cancellable: true });
+      if (giftWrapEnabled() && expected.nostrPub) {
+        const wrapSecret = giftWrapSecret(identity.keyPair.secretKey);
+        void publishGiftWrap(wrapSecret, expected.nostrPub, { k: "offer", inv: payload, from: identity.did }).finally(() => wrapSecret.fill(0));
+      }
       rvStopRef.current = rv.call(
         { did: expected.did, publicKey: expected.publicKey, name: expected.name },
         payload,
@@ -557,7 +568,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
     });
     nativeRef.current = null; // the link owns the socket now (or it was closed)
     await link.acceptAnswer(answer.sdp);
-    await completeHandshake(link, identity.did, answer.publicKey, CONNECT_TIMEOUT_MS);
+    await completeHandshake(link, identity.did, answer.publicKey, CONNECT_TIMEOUT_MS, giftWrapPub(identity.keyPair.secretKey));
     const kemSecret = kemSecretForAnswer(offer.sdp, answer.sdp, kemSecretRef.current);
     const session = SecureSession.derive({
       role: "initiator",
@@ -783,10 +794,14 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       rememberLabInvitation(payload);
       if (wsRef.current || (rvAnswerRef.current && rendezvous)) armTrickle(link, answer.nonce);
       // Start waiting before the answer leaves, so the handshake can't be missed.
-      const handshake = completeHandshake(link, identity.did, offer.publicKey, RESPONDER_TIMEOUT_MS);
+      const handshake = completeHandshake(link, identity.did, offer.publicKey, RESPONDER_TIMEOUT_MS, giftWrapPub(identity.keyPair.secretKey));
       const demo = wsRef.current;
       if (rvAnswerRef.current && rendezvous && expected) {
         rvStopRef.current = rendezvous.answer({ did: expected.did, publicKey: expected.publicKey, name: expected.name }, payload);
+        if (giftWrapEnabled() && expected.nostrPub) {
+          const wrapSecret = giftWrapSecret(identity.keyPair.secretKey);
+          void publishGiftWrap(wrapSecret, expected.nostrPub, { k: "answer", inv: payload, from: identity.did }).finally(() => wrapSecret.fill(0));
+        }
         setView({ k: "busy", label: t("Свързвам…") });
       } else if (ble) {
         bleAnswerRef.current = null;
@@ -872,6 +887,7 @@ export function ConnectScreen({ identity, expected, onConnected, onCancel, rende
       verified: true,
       verifiedAt: Date.now(),
       addedAt: Date.now(),
+      ...(link.peerGiftWrap ? { nostrPub: link.peerGiftWrap } : {}),
     };
     try {
       await saveContact(contact);

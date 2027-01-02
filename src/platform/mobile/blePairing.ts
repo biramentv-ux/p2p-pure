@@ -7,6 +7,14 @@
  * Roles: INITIATOR (makes the offer) = BLE peripheral, RESPONDER = BLE central.
  */
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import {
+  decodeNearbyFrame,
+  encodeNearbyFrame,
+  finishNearbySeal,
+  openInvitation,
+  sealInvitation,
+  startNearbySeal,
+} from "../../p2p/nearbySeal";
 
 export const BLE_SERVICE_UUID = "3da7960c-96f3-4d14-a3c8-b842772e603e";
 /** Central writes here (write with response). */
@@ -213,12 +221,15 @@ export interface InitiatorOptions {
   offer: string;
   onAnswer: (answer: string) => void | Promise<void>;
   onStatus?: (s: BleStatus) => void;
+  /** When set, CPace seals the invitations. An older client needs this left empty. */
+  sealCode?: string;
 }
 
 export interface ResponderOptions {
   onDevices: (list: BleDevice[]) => void;
   onOffer: (offer: string) => Promise<string>;
   onStatus?: (s: BleStatus) => void;
+  sealCode?: string;
 }
 
 type Settle = { resolve: () => void; reject: (e: Error) => void };
@@ -246,8 +257,19 @@ export class BlePairingSession {
   async startAsInitiator(o: InitiatorOptions): Promise<void> {
     const status = o.onStatus ?? (() => {});
     await this.begin(async (finish, fail) => {
-      const assembler = new FrameAssembler();
+      let assembler = new FrameAssembler();
       let sending = false;
+      let mtu = BLE_DEFAULT_MTU;
+      let sealKey: Uint8Array | null = null;
+      let seal = o.sealCode ? startNearbySeal(o.sealCode, "initiator", new TextEncoder().encode(o.tag)) : null;
+      const sendText = async (text: string) => {
+        const frames = encodeFrames(text, mtu, Math.floor(this.random() * 0x10000));
+        for (let i = 0; i < frames.length; i++) {
+          if (!this.active) return;
+          status({ phase: "sending", done: i, total: frames.length });
+          await this.plugin.send({ data: bytesToBase64(frames[i]) });
+        }
+      };
       const guard = <A extends unknown[]>(fn: (...a: A) => Promise<void> | void) =>
         (...a: A) => {
           if (!this.active) return;
@@ -258,19 +280,26 @@ export class BlePairingSession {
       await this.listen("subscribed", guard(async (e: { mtu?: number }) => {
         if (sending) return;
         sending = true;
-        const frames = encodeFrames(o.offer, e?.mtu ?? BLE_DEFAULT_MTU, Math.floor(this.random() * 0x10000));
-        for (let i = 0; i < frames.length; i++) {
-          if (!this.active) return;
-          status({ phase: "sending", done: i, total: frames.length });
-          await this.plugin.send({ data: bytesToBase64(frames[i]) });
-        }
+        if (e?.mtu) mtu = e.mtu;
+        await sendText(seal ? encodeNearbyFrame(seal.msg) : o.offer);
         status({ phase: "waiting" });
       }));
       await this.listen("data", guard(async (e: { data: string }) => {
         status({ phase: "receiving", done: assembler.received + 1, total: assembler.expected });
-        const answer = assembler.push(base64ToBytes(e.data));
-        if (answer === null) return;
+        const message = assembler.push(base64ToBytes(e.data));
+        if (message === null) return;
+        if (seal && !sealKey) {
+          const peer = decodeNearbyFrame(message);
+          if (!peer) throw new BlePairingError("Грешен код за Bluetooth.");
+          sealKey = finishNearbySeal(seal, peer);
+          seal = null;
+          assembler = new FrameAssembler();
+          await sendText(sealInvitation(sealKey, o.offer));
+          status({ phase: "waiting" });
+          return;
+        }
         status({ phase: "processing" });
+        const answer = sealKey ? openInvitation(sealKey, message) : message;
         await o.onAnswer(answer);
         status({ phase: "done" });
         finish();
@@ -286,10 +315,12 @@ export class BlePairingSession {
     const status = o.onStatus ?? (() => {});
     this.devices.clear();
     await this.begin(async (finish, fail) => {
-      const assembler = new FrameAssembler();
+      let assembler = new FrameAssembler();
       let mtu = BLE_DEFAULT_MTU;
       let picked = false;
       let gotOffer = false;
+      let sealKey: Uint8Array | null = null;
+      let pickedTag = "";
       const guard = <A extends unknown[]>(fn: (...a: A) => Promise<void> | void) =>
         (...a: A) => {
           if (!this.active) return;
@@ -307,17 +338,31 @@ export class BlePairingSession {
       await this.listen("data", guard(async (e: { data: string }) => {
         if (!picked || gotOffer) return;
         status({ phase: "receiving", done: assembler.received + 1, total: assembler.expected });
-        const offer = assembler.push(base64ToBytes(e.data));
-        if (offer === null) return;
+        const message = assembler.push(base64ToBytes(e.data));
+        if (message === null) return;
+        const sendText = async (text: string) => {
+          const frames = encodeFrames(text, mtu, Math.floor(this.random() * 0x10000));
+          for (let i = 0; i < frames.length; i++) {
+            if (!this.active) return;
+            status({ phase: "sending", done: i, total: frames.length });
+            await this.plugin.send({ data: bytesToBase64(frames[i]) });
+          }
+        };
+        if (o.sealCode && !sealKey) {
+          const peer = decodeNearbyFrame(message);
+          if (!peer) throw new BlePairingError("Грешен код за Bluetooth.");
+          const seal = startNearbySeal(o.sealCode, "responder", new TextEncoder().encode(pickedTag));
+          sealKey = finishNearbySeal(seal, peer);
+          assembler = new FrameAssembler();
+          await sendText(encodeNearbyFrame(seal.msg));
+          status({ phase: "waiting" });
+          return;
+        }
         gotOffer = true;
         status({ phase: "processing" });
+        const offer = sealKey ? openInvitation(sealKey, message) : message;
         const answer = await o.onOffer(offer);
-        const frames = encodeFrames(answer, mtu, Math.floor(this.random() * 0x10000));
-        for (let i = 0; i < frames.length; i++) {
-          if (!this.active) return;
-          status({ phase: "sending", done: i, total: frames.length });
-          await this.plugin.send({ data: bytesToBase64(frames[i]) });
-        }
+        await sendText(sealKey ? sealInvitation(sealKey, answer) : answer);
         status({ phase: "done" });
         finish();
       }));
@@ -325,6 +370,7 @@ export class BlePairingSession {
       this.pickHandler = async (deviceId) => {
         if (!this.active || picked) return;
         picked = true;
+        pickedTag = this.devices.get(deviceId)?.tag ?? "";
         status({ phase: "connecting" });
         const res = await this.plugin.connect({ deviceId });
         if (res?.mtu) mtu = res.mtu;

@@ -20,19 +20,12 @@ export class HandshakeError extends Error {
   }
 }
 
-interface HelloMessage {
-  t: "hello";
-  did: string;
-  /** Protocol version and capabilities (protocol.ts). Absent from pv 1 clients. */
-  pv?: number;
-  caps?: string[];
-}
-
-function parseHello(text: string): { did: string; peer: PeerProtocol } | null {
+function parseHello(text: string): { did: string; peer: PeerProtocol; npub?: string } | null {
   try {
     const msg = JSON.parse(text) as Record<string, unknown>;
     if (msg && msg.t === "hello" && typeof msg.did === "string") {
-      return { did: msg.did, peer: readPeerProtocol(msg) };
+      const npub = typeof msg.npub === "string" && /^[0-9a-f]{64}$/.test(msg.npub) ? msg.npub : undefined;
+      return { did: msg.did, peer: readPeerProtocol(msg), npub };
     }
   } catch {
     /* not JSON: ignore */
@@ -43,6 +36,8 @@ function parseHello(text: string): { did: string; peer: PeerProtocol } | null {
 /** A link that remembers what the other side said it supports (PeerLink has this field). */
 interface WithPeerProtocol {
   peerProtocol?: PeerProtocol;
+  /** Gift-wrap Nostr key the peer announced in hello, if any. */
+  peerGiftWrap?: string;
 }
 
 /**
@@ -54,6 +49,7 @@ export async function completeHandshake(
   myDid: string,
   expectedPeerPublicKey: Uint8Array,
   timeoutMs?: number,
+  myGiftWrapPub?: string,
 ): Promise<string> {
   const expectedDid = publicKeyToDidKey(expectedPeerPublicKey);
 
@@ -67,6 +63,7 @@ export async function completeHandshake(
         return;
       }
       link.peerProtocol = hello.peer;
+      if (hello.npub) link.peerGiftWrap = hello.npub;
       resolve(hello.did);
     });
   });
@@ -74,6 +71,12 @@ export async function completeHandshake(
   peerHello.catch(() => undefined);
 
   await link.waitForOpen(timeoutMs);
-  link.send(JSON.stringify({ t: "hello", did: myDid, pv: PROTOCOL_VERSION, caps: [...CAPABILITIES] } satisfies HelloMessage));
+  link.send(JSON.stringify({
+    t: "hello",
+    did: myDid,
+    pv: PROTOCOL_VERSION,
+    caps: [...CAPABILITIES],
+    ...(myGiftWrapPub && /^[0-9a-f]{64}$/.test(myGiftWrapPub) ? { npub: myGiftWrapPub } : {}),
+  }));
   return peerHello;
 }
